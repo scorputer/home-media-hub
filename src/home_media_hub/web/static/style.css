@@ -161,3 +161,40 @@ form.search a { padding-bottom: 0.5rem; color: var(--accent); }
 code { font-size: 0.9em; }
 
 footer { text-align: center; color: var(--muted); font-size: 0.8rem; padding: 2rem; }
+
+/* Clip player: the video fills the content width, controls sit below. */
+.player {
+  background: var(--panel);
+  border-radius: 8px;
+  padding: 0.75rem;
+  margin-bottom: 1rem;
+}
+.player video {
+  display: block;
+  width: 100%;
+  max-height: 70vh;
+  background: #000;
+  border-radius: 4px;
+}
+.player-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 0.6rem;
+}
+.player-info { flex: 1; text-align: center; }
+.player-info .muted { display: block; }
+
+/* A link that looks like a button (Newer / Older). */
+a.button {
+  padding: 0.45rem 0.9rem;
+  border-radius: 6px;
+  background: var(--accent);
+  color: #fff;
+  text-decoration: none;
+  white-space: nowrap;
+}
+a.button.disabled { opacity: 0.4; pointer-events: none; }
+
+tr.playing td { background: var(--line); font-weight: 600; }
+td a { color: var(--accent); text-decoration: none; white-space: nowrap; }

@@ -11,6 +11,10 @@ What it shows
   clips" button, and a search of the repo by camera (one or all) and by a
   date/time range. Search uses a normal GET form, so a search is just a
   URL you can bookmark, e.g. ``/clips?camera=AB63367JD3A59&start=...``.
+  Each result has a Play link; the player appears above the results,
+  with Newer/Older buttons to step through what the search found.
+* **Clip video** (``/clips/video/<file name>``): the clip itself, for the
+  browser's built-in video player.
 
 Beginner notes
 --------------
@@ -35,12 +39,23 @@ import secrets
 import shutil
 import threading
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from urllib.parse import urlsplit
 
-from flask import Flask, abort, flash, redirect, render_template, request, url_for
+from flask import (
+    Flask,
+    abort,
+    flash,
+    redirect,
+    render_template,
+    request,
+    send_from_directory,
+    url_for,
+)
 
 from home_media_hub import __version__
 from home_media_hub.clips import (
+    VIDEO_SUFFIXES,
     ClipError,
     camera_choices,
     find_clips,
@@ -206,6 +221,39 @@ def create_app(config, now=None, copy_file=shutil.copy2):
         index = index_clips(clips.repo, _device_names(config))
         # If the form had a mistake, show everything rather than a wrong subset.
         found = index if errors else search_clips(index, **filters)
+
+        def link(name):
+            """URL of this page with the current search, playing ``name``.
+
+            ``#player`` makes the browser scroll to the player.
+            """
+            return url_for("clips_page", **{k: v for k, v in form.items() if v},
+                           play=name, _anchor="player")
+
+        def row(clip):
+            return {"camera": clip.camera,
+                    "recorded": clip.recorded_at.strftime("%Y-%m-%d %H:%M:%S"),
+                    "time_from_name": clip.time_from_name,
+                    "name": clip.name,
+                    "size": _human_size(clip.size_bytes),
+                    "play_url": link(clip.name)}
+
+        # ?play=<file name> shows a player above the results. Only a clip that
+        # is in the current results can be played, so the Newer/Older buttons
+        # always step through what the search found.
+        playing, play_error = None, None
+        names = [clip.name for clip in found]
+        wanted = request.args.get("play", "")
+        if wanted in names:
+            position = names.index(wanted)
+            playing = row(found[position])
+            playing["video_url"] = url_for("clip_video", name=wanted)
+            # Results are newest first: the newer clip is the one before.
+            playing["newer_url"] = link(names[position - 1]) if position > 0 else None
+            playing["older_url"] = link(names[position + 1]) if position + 1 < len(names) else None
+        elif wanted:
+            play_error = f"Can't play {wanted!r}: it isn't in these search results."
+
         return render_template(
             "clips.html",
             clips=clips,
@@ -218,15 +266,25 @@ def create_app(config, now=None, copy_file=shutil.copy2):
             errors=errors,
             searched=any(form.values()),
             total=len(found),
-            results=[
-                {"camera": c.camera,
-                 "recorded": c.recorded_at.strftime("%Y-%m-%d %H:%M:%S"),
-                 "time_from_name": c.time_from_name,
-                 "name": c.name,
-                 "size": _human_size(c.size_bytes)}
-                for c in found[:SEARCH_RESULT_LIMIT]
-            ],
+            playing=playing,
+            play_error=play_error,
+            results=[row(clip) for clip in found[:SEARCH_RESULT_LIMIT]],
         )
+
+    @app.get("/clips/video/<name>")
+    def clip_video(name):
+        """Send one clip from the repo to the browser's video player.
+
+        Only plain video file names directly inside the repo are served:
+        ``send_from_directory`` refuses anything that tries to climb out of
+        the folder (such as ``..\\secret``) with "404 Not Found". It also
+        answers "range" requests, which is what lets the player jump to
+        any point in a clip without downloading all of it first.
+        """
+        clips = config.clips
+        if not clips.configured or Path(name).suffix.lower() not in VIDEO_SUFFIXES:
+            abort(404)
+        return send_from_directory(clips.repo, name, mimetype="video/mp4", conditional=True)
 
     @app.post("/clips/import")
     def run_import():

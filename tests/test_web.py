@@ -266,3 +266,66 @@ def test_dashboard_tells_same_named_cameras_apart(config):
                       make_status(device_id="AB63367RD00D9", name="es2")], taken_at=NOW)
     page = client_for(config).get("/").get_data(as_text=True)
     assert "es2 (D3A59)" in page and "es2 (D00D9)" in page
+
+
+# --- playback --------------------------------------------------------------------
+
+
+def test_play_link_shows_player_and_highlights_the_row(imported):
+    page = imported.get(f"/clips?play={ES2_B}").get_data(as_text=True)
+    assert f'<video src="/clips/video/{ES2_B}"' in page
+    assert "es2 (D00D9)</strong> 2026-11-01 08:00:00" in page
+    assert '<tr class=playing>' in page
+
+
+def test_each_result_has_a_play_link_that_keeps_the_search(imported):
+    page = imported.get("/clips?camera=AB63367JD3A59").get_data(as_text=True)
+    assert f"/clips?camera=AB63367JD3A59&amp;play={ES2_A}#player" in page
+
+
+def test_newer_and_older_step_through_the_results(imported):
+    # Newest first: P2 (Nov 1 12:05), ES2_B (Nov 1 08:00), ES2_A (Oct 31).
+    middle = imported.get(f"/clips?play={ES2_B}").get_data(as_text=True)
+    assert f'href="/clips?play={P2}#player">&larr; Newer' in middle
+    assert f'href="/clips?play={ES2_A}#player">Older &rarr;' in middle
+
+    newest = imported.get(f"/clips?play={P2}").get_data(as_text=True)
+    assert 'class="button disabled"\n           href="#player">&larr; Newer' in newest
+
+
+def test_playing_a_clip_outside_the_results_is_refused_politely(imported):
+    page = imported.get(f"/clips?camera=5JX1867CB0DE7&play={ES2_A}").get_data(as_text=True)
+    assert "isn&#39;t in these search results" in page
+    assert "<video" not in page
+    assert "Showing all clips instead" not in page
+
+
+def test_video_is_served_with_seeking_support(imported, stick_and_repo):
+    _, repo = stick_and_repo
+    whole = imported.get(f"/clips/video/{ES2_A}")
+    assert whole.status_code == 200
+    assert whole.mimetype == "video/mp4"
+    assert whole.data == (repo / ES2_A).read_bytes()
+    whole.close()
+
+    part = imported.get(f"/clips/video/{ES2_A}", headers={"Range": "bytes=10-19"})
+    assert part.status_code == 206
+    assert part.headers["Content-Range"] == "bytes 10-19/2048"
+    assert len(part.data) == 10
+    part.close()
+
+
+@pytest.mark.parametrize("name", [
+    "..%2F..%2Fconfig.toml",          # trying to climb out of the repo
+    "..%5Csecret.mp4",                # the same with a Windows backslash
+    "missing.mp4",                    # not in the repo
+    "notes.txt",                      # not a video
+])
+def test_only_videos_inside_the_repo_are_served(imported, stick_and_repo, name):
+    _, repo = stick_and_repo
+    (repo / "notes.txt").write_text("private")
+    assert imported.get(f"/clips/video/{name}").status_code == 404
+
+
+def test_video_route_when_clips_not_configured(config):
+    assert client_for(config).get(f"/clips/video/{ES2_A}").status_code == 404
