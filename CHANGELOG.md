@@ -4,6 +4,20 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 uses [Semantic Versioning](https://semver.org/).
 
+## [0.2.0] - Unreleased
+
+### Added
+- Battery drain tracking: `hmh check` shows each camera's drain (% per day)
+  and estimated days left, worked out from stored readings since its last
+  charge. Shows `learning` until there are 24 hours and 3 readings.
+- New warning when a battery is expected to run out within
+  `days_left_warning` days (default 3; 0 turns it off).
+- Report shows "(plugged in)" when a charger is connected but not charging,
+  and a Power column with the camera's Power Management setting number.
+- History stores charger state and power mode; existing databases are
+  upgraded automatically and keep their readings.
+- `HistoryStore.readings()` can filter by serial number.
+
 ## [0.1.0] - Unreleased
 
 ### Added

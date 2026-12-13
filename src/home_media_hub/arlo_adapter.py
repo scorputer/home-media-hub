@@ -232,6 +232,17 @@ def _to_charging(charging_state):
     return str(charging_state).lower() == "on"
 
 
+def _to_charger_connected(charger_tech):
+    """Map Arlo's ``chargerTech`` to True/False/None.
+
+    Arlo sends the charger type, e.g. "Regular" or "QuickCharger", and the
+    *string* "None" when no charger is connected.
+    """
+    if charger_tech is None:
+        return None
+    return str(charger_tech) != "None"
+
+
 def _has_status(device):
     """True once Arlo has sent at least one status value for ``device``."""
     return any(device.attribute(key) is not None for key in _STATUS_KEYS)
@@ -267,6 +278,8 @@ def device_to_status(device, kind):
         is_charging=_to_charging(device.attribute("chargingState")),
         signal_bars=_to_int(device.attribute("signalStrength")),
         online=_to_online(device.attribute("connectionState")),
+        charger_connected=_to_charger_connected(device.attribute("chargerTech")),
+        power_save_mode=_to_int(device.attribute("powerSaveMode")),
     )
 
 

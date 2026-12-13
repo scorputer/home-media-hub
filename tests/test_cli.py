@@ -2,6 +2,7 @@
 
 import io
 import json
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -166,3 +167,62 @@ def test_check_credentials_when_password_not_set(config_file, monkeypatch):
     code, out, _ = run(["--config", str(path), "check-credentials"])
     assert code == EXIT_ERROR
     assert "Password: NOT SET" in out
+
+
+def _seed_draining_history(data_dir, device_id="CAM1", levels=(40, 30, 20)):
+    """Store readings 48, 24 and 0 hours before now, draining ~10% per day."""
+    now = datetime.now(timezone.utc)
+    with HistoryStore(data_dir / "history.sqlite3") as store:
+        for hours_ago, level in zip((48, 24, 1), levels):
+            store.record(
+                [make_status(device_id=device_id, battery_percent=level)],
+                taken_at=now - timedelta(hours=hours_ago),
+            )
+
+
+def test_check_shows_drain_and_warns_before_battery_runs_out(config_file):
+    path, data_dir = config_file
+    _seed_draining_history(data_dir)
+    # Today's reading continues the trend: ~10%/day from 18% is under 2 days.
+    source = FakeSource([make_status(device_id="CAM1", battery_percent=18)])
+    code, out, _ = run(["--config", str(path), "check"], source)
+    assert code == EXIT_WARNING
+    assert "%/day" in out
+    assert "[WARNING] Front Door: Battery expected to run out in about 2 days" in out
+
+
+def test_check_with_no_history_says_learning(config_file):
+    path, _ = config_file
+    code, out, _ = run(["--config", str(path), "check"], FakeSource([make_status()]))
+    assert code == EXIT_OK
+    assert "learning" in out
+
+
+def test_no_record_still_uses_existing_history_without_writing(config_file):
+    path, data_dir = config_file
+    _seed_draining_history(data_dir)
+    source = FakeSource([make_status(device_id="CAM1", battery_percent=18)])
+    run(["--config", str(path), "check", "--no-record"], source)
+    with HistoryStore(data_dir / "history.sqlite3") as store:
+        assert len(store.readings()) == 3  # Nothing new was saved.
+
+
+def test_no_record_without_history_creates_no_database(config_file):
+    path, data_dir = config_file
+    code, out, _ = run(["--config", str(path), "check", "--no-record"],
+                       FakeSource([make_status()]))
+    assert code == EXIT_OK and "learning" in out
+    assert not (data_dir / "history.sqlite3").exists()
+
+
+def test_same_named_cameras_get_separate_estimates(config_file):
+    path, data_dir = config_file
+    _seed_draining_history(data_dir, device_id="AAA")
+    source = FakeSource([
+        make_status(device_id="AAA", name="es2", battery_percent=18),
+        make_status(device_id="BBB", name="es2", battery_percent=90),
+    ])
+    _, out, _ = run(["--config", str(path), "check"], source)
+    rows = [line for line in out.splitlines() if line.startswith("es2 ")]
+    assert "%/day" in rows[0]
+    assert "learning" in rows[1]

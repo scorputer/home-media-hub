@@ -48,6 +48,12 @@ class DeviceStatus:
     is_charging: bool | None = None
     signal_bars: int | None = None    # Arlo's 0-5 signal scale.
     online: bool | None = None        # True = connected, False = unavailable.
+    # True when a charger is connected (it may or may not be charging yet).
+    charger_connected: bool | None = None
+    # The camera's Power Management setting from the Arlo app, as Arlo's
+    # number (e.g. 2). Kept as a number until the meaning of each value is
+    # confirmed on real hardware.
+    power_save_mode: int | None = None
 
 
 class Severity(str, Enum):

@@ -68,15 +68,23 @@ Example output:
 ```text
 Arlo health check: WARNING
 
-Device      Type          Battery  Signal  Status
-----------  ------------  -------  ------  ------
-SmartHub    base_station  mains    -       online
-Front Door  camera        24%      4/5     online
-Garage      camera        81%      2/5     online
+Device      Type          Battery         Signal  Power  Drain     Days left  Status
+----------  ------------  --------------  ------  -----  --------  ---------  ------
+SmartHub    base_station  mains           -       -      -         -          online
+Front Door  camera        24%             4/5     2      9.5%/day  ~3         online
+Garage      camera        81%             2/5     2      1.2%/day  ~68        online
+Back Door   camera        40% (charging)  3/5     2      charging  -          online
 
 [WARNING] Front Door: Battery low (24%)
+[WARNING] Front Door: Battery expected to run out in about 3 days
 [WARNING] Garage: Weak signal (2/5 bars)
 ```
+
+**Drain** and **Days left** are estimated from your stored readings since each
+camera's last charge. They show `learning` until there are at least 24 hours
+and 3 readings, so schedule regular checks (see the setup guide) to start
+collecting data. **Power** is the camera's Power Management setting from the
+Arlo app, as Arlo's number.
 
 Full setup, including unattended two-factor sign-in and scheduling hourly
 checks with Windows Task Scheduler, is in [docs/arlo-setup.md](docs/arlo-setup.md).

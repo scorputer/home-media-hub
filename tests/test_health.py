@@ -3,6 +3,8 @@
 import pytest
 
 from conftest import make_status
+from home_media_hub.config import Thresholds
+from home_media_hub.drain import DrainEstimate, DrainState
 from home_media_hub.health import evaluate, evaluate_device, worst_severity
 from home_media_hub.models import DeviceKind, Severity
 
@@ -104,3 +106,41 @@ def test_silent_doorbell_is_also_a_warning(thresholds):
 def test_partial_status_uses_the_normal_rules(thresholds):
     # Only the online flag is missing: that alone is not a problem.
     assert evaluate_device(make_status(online=None), thresholds) == []
+
+
+def _draining(days_left):
+    return DrainEstimate(DrainState.DRAINING, percent_per_day=5.0, days_left=days_left)
+
+
+@pytest.mark.parametrize("days_left, expected", [
+    (2.4, "Battery expected to run out in about 2 days"),
+    (1.2, "Battery expected to run out in about 1 day"),
+    (0.3, "Battery expected to run out in less than a day"),
+])
+def test_runs_out_soon_warning(thresholds, days_left, expected):
+    issues = evaluate_device(make_status(battery_percent=60), thresholds, _draining(days_left))
+    assert messages(issues) == [(Severity.WARNING, expected)]
+
+
+def test_no_runs_out_warning_beyond_threshold_or_when_disabled(thresholds):
+    assert evaluate_device(make_status(), thresholds, _draining(10)) == []
+    off = Thresholds(days_left_warning=0)
+    assert evaluate_device(make_status(), off, _draining(0.5)) == []
+
+
+def test_runs_out_warning_skipped_when_already_critical(thresholds):
+    issues = evaluate_device(make_status(battery_percent=5), thresholds, _draining(1))
+    assert messages(issues) == [(Severity.CRITICAL, "Battery critically low (5%)")]
+
+
+def test_non_draining_estimates_add_nothing(thresholds):
+    for state in (DrainState.LEARNING, DrainState.STABLE, DrainState.CHARGING):
+        assert evaluate_device(make_status(), thresholds, DrainEstimate(state)) == []
+
+
+def test_evaluate_matches_estimates_by_device_id(thresholds):
+    statuses = [make_status(device_id="A", name="es2"), make_status(device_id="B", name="es2")]
+    issues = evaluate(statuses, thresholds, {"B": _draining(1)})
+    assert [(i.device_id, i.message) for i in issues] == [
+        ("B", "Battery expected to run out in about 1 day"),
+    ]

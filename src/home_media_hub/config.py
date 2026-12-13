@@ -55,6 +55,9 @@ class Thresholds:
     battery_warning: int = 30
     battery_critical: int = 15
     signal_warning: int = 2
+    # Warn when a battery is expected to run out within this many days.
+    # 0 turns the warning off.
+    days_left_warning: int = 3
 
 
 @dataclass(frozen=True)
@@ -189,6 +192,12 @@ def _parse_thresholds(section):
     warning = _int_in_range(section, "battery_warning", defaults.battery_warning, 0, 100)
     critical = _int_in_range(section, "battery_critical", defaults.battery_critical, 0, 100)
     signal = _int_in_range(section, "signal_warning", defaults.signal_warning, 0, 5)
+    days_left = _int_in_range(section, "days_left_warning", defaults.days_left_warning, 0, 365)
     if critical > warning:
         raise ConfigError("'battery_critical' must not be higher than 'battery_warning'.")
-    return Thresholds(battery_warning=warning, battery_critical=critical, signal_warning=signal)
+    return Thresholds(
+        battery_warning=warning,
+        battery_critical=critical,
+        signal_warning=signal,
+        days_left_warning=days_left,
+    )
