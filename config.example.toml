@@ -1,0 +1,33 @@
+# home-media-hub configuration
+#
+# Copy this file to ~/.home-media-hub/config.toml (or pass --config PATH)
+# and fill in your details. Passwords are NOT stored here: they are read
+# from environment variables (see docs/arlo-setup.md).
+
+[arlo]
+# The email address you sign in to the Arlo app with.
+username = "you@example.com"
+# Password is read from the HMH_ARLO_PASSWORD environment variable.
+
+# How Arlo's two-factor sign-in code is collected:
+#   "console" - you type the code when prompted (good for the first run)
+#   "imap"    - read automatically from a mailbox (needed for unattended runs)
+tfa_source = "console"
+# "email" or "sms" (sms only works with tfa_source = "console").
+tfa_type = "email"
+
+# Only used when tfa_source = "imap". The mailbox password is read from the
+# HMH_TFA_PASSWORD environment variable.
+# tfa_host = "imap.example.com"
+# tfa_username = "arlo-codes@example.com"
+
+[thresholds]
+# Battery percentage at or below which a warning / critical issue is raised.
+battery_warning = 30
+battery_critical = 15
+# Arlo reports signal strength as 0-5 bars. At or below this is a warning.
+signal_warning = 2
+
+[storage]
+# Where history (SQLite) and the Arlo session cache are kept.
+data_dir = "~/.home-media-hub"
