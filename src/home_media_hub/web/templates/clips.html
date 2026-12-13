@@ -65,14 +65,15 @@
     <section class="player" id="player">
       <video src="{{ playing.video_url }}" controls autoplay preload="metadata"></video>
       <div class="player-bar">
-        <a class="button {{ 'disabled' if not playing.newer_url }}"
-           href="{{ playing.newer_url or '#player' }}">&larr; Newer</a>
+        {# Like a timeline: older on the left, newer on the right. #}
+        <a class="button {{ 'disabled' if not playing.older_url }}"
+           href="{{ playing.older_url or '#player' }}">&larr; Older</a>
         <div class="player-info">
           <strong>{{ playing.camera }}</strong> {{ playing.recorded }}
           <span class="muted">{{ playing.name }} ({{ playing.size }})</span>
         </div>
-        <a class="button {{ 'disabled' if not playing.older_url }}"
-           href="{{ playing.older_url or '#player' }}">Older &rarr;</a>
+        <a class="button {{ 'disabled' if not playing.newer_url }}"
+           href="{{ playing.newer_url or '#player' }}">Newer &rarr;</a>
       </div>
     </section>
   {% endif %}

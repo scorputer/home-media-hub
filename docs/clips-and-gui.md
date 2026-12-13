@@ -131,9 +131,10 @@ the browser's own video player, so you can pause, scrub to any point, go
 full screen or change the volume as usual. The row being played is
 highlighted.
 
-**← Newer** and **Older →** step through the clips your search found,
-without going back to the list. For example, search one camera for one
-evening, play the first clip, then press **Older →** to go back through
+**← Older** and **Newer →** step through the clips your search found,
+without going back to the list, like moving along a timeline: earlier
+clips to the left, later ones to the right. For example, search one camera
+for one evening, play the earliest clip, then press **Newer →** to watch
 the evening clip by clip.
 
 Playback streams the file from the repo on your PC: nothing is uploaded

@@ -283,14 +283,17 @@ def test_each_result_has_a_play_link_that_keeps_the_search(imported):
     assert f"/clips?camera=AB63367JD3A59&amp;play={ES2_A}#player" in page
 
 
-def test_newer_and_older_step_through_the_results(imported):
+def test_older_and_newer_step_through_the_results_like_a_timeline(imported):
     # Newest first: P2 (Nov 1 12:05), ES2_B (Nov 1 08:00), ES2_A (Oct 31).
     middle = imported.get(f"/clips?play={ES2_B}").get_data(as_text=True)
-    assert f'href="/clips?play={P2}#player">&larr; Newer' in middle
-    assert f'href="/clips?play={ES2_A}#player">Older &rarr;' in middle
+    older = middle.index(f'href="/clips?play={ES2_A}#player">&larr; Older')
+    newer = middle.index(f'href="/clips?play={P2}#player">Newer &rarr;')
+    assert older < newer  # Older on the left, Newer on the right.
 
     newest = imported.get(f"/clips?play={P2}").get_data(as_text=True)
-    assert 'class="button disabled"\n           href="#player">&larr; Newer' in newest
+    assert 'class="button disabled"\n           href="#player">Newer &rarr;' in newest
+    oldest = imported.get(f"/clips?play={ES2_A}").get_data(as_text=True)
+    assert 'class="button disabled"\n           href="#player">&larr; Older' in oldest
 
 
 def test_playing_a_clip_outside_the_results_is_refused_politely(imported):
