@@ -5,8 +5,8 @@ This guide covers two things added in 0.3.0:
 - **The clip repo:** copying the MP4 recordings from the SmartHub's USB
   stick into one flat folder of your choice, the *repo*.
 - **The browser GUI:** a small web page, served by your own PC, showing
-  camera health and letting you search the repo by camera and date/time,
-  with an "Import new clips" button.
+  camera health and letting you search the repo by camera and date/time and
+  watch clips, with an "Import new clips" button.
 
 Neither one talks to Arlo. Clips are read from the USB stick through a
 network share (or any folder), never from Arlo's cloud.
@@ -87,7 +87,7 @@ everything copied and `3` if any clip failed (each failure is listed with a
   clip with the same name is kept too, as `<name>-1.mp4`.
 - Copies keep the original file's modified time.
 
-## 4. Open the GUI and search
+## 4. Open the GUI, search and play
 
 ```powershell
 hmh web --open
@@ -100,7 +100,7 @@ This starts the web server and opens your browser at
   estimates and any issues. It reads the history database only; readings
   come from your scheduled `hmh check` runs.
 - **Clips** shows the stick and repo folders with their clip counts, the
-  **Import new clips** button, and the search.
+  **Import new clips** button, the search, and the player.
 
 ### Searching the repo
 
@@ -124,8 +124,20 @@ marked with `*`.
 The GUI reads the repo folder each time the page loads, so its list always
 matches what is in the folder: there is no separate database to update.
 
-Playing clips in the browser is planned for a later version. For now, open
-the repo folder and play them as usual.
+### Playing clips
+
+Every result has a **▶ Play** link. The clip plays above the results in
+the browser's own video player, so you can pause, scrub to any point, go
+full screen or change the volume as usual. The row being played is
+highlighted.
+
+**← Newer** and **Older →** step through the clips your search found,
+without going back to the list. For example, search one camera for one
+evening, play the first clip, then press **Older →** to go back through
+the evening clip by clip.
+
+Playback streams the file from the repo on your PC: nothing is uploaded
+anywhere, and only clips inside the repo folder can be played.
 
 ### Changing the address
 

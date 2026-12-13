@@ -164,6 +164,20 @@ exclusive; the GUI adds a minute to "To" so it includes that whole minute).
 - The search form uses GET, so a search is a bookmarkable URL and changes
   nothing; only the Import button uses POST.
 
+## Clip playback
+
+- The page uses the browser's built-in `<video>` element: no JavaScript,
+  plug-ins or transcoding. The hub records H.264 MP4, which every current
+  browser plays directly.
+- `?play=<file name>` (added to the current search) shows the player above
+  the results. Only a clip in the current results can be played, so
+  Newer/Older always walk through what the search found.
+- `/clips/video/<file name>` sends the file with Flask's
+  `send_from_directory`, which refuses any name that would leave the repo
+  folder (404), and answers HTTP range requests (206 Partial Content) so
+  the player can seek without downloading the whole clip. Only video file
+  names are served.
+
 ## Browser GUI
 
 - Flask with Jinja2 templates (HTML is escaped automatically), served by

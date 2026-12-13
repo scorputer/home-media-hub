@@ -17,6 +17,8 @@ uses [Semantic Versioning](https://semver.org/).
   clip counts, Import button, and a search of the repo by camera, one or
   all, and a date/time range). Camera and recording time are read from the
   hub's file names (`<camera ID>_<counter>_<YYYYMMDD>_<HHMMSS>.mp4`).
+  Each result has a Play link: the clip plays in the page, with seeking,
+  and Newer/Older buttons step through the search results.
   Local-only by default, refuses cross-site form posts and sets security
   headers.
 - New optional `[clips]` (stick, repo) and `[web]` (host, port)

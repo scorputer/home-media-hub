@@ -8,7 +8,7 @@ A local-first home media hub that runs on an always-on Windows PC.
 |---|---|---|
 | **Arlo health checker** | Available | Checks battery, charging, signal and online status for every Arlo camera and the SmartHub, keeps a history, and reports problems. |
 | **Clip repo** | Available | Copies MP4 recordings from the SmartHub's USB stick (or a share of it) into one flat folder, the clip repo. |
-| **Browser GUI** | Available | A local web page showing device health, an import button, and a search of the clip repo by camera and date/time. Playing clips in the browser is planned. |
+| **Browser GUI** | Available | A local web page showing device health, an import button, a search of the clip repo by camera and date/time, and a player to watch clips in the browser. |
 | Alerts | Phase 2 (planned) | Windows notifications and/or email when something needs attention. |
 | DVD library | Phase 4 (planned) | Setup guide and helper scripts for MakeMKV, HandBrake and Jellyfin (Fire TV app). |
 
@@ -98,7 +98,7 @@ the clip repo folder, then:
 
 ```powershell
 hmh import-clips      # copy new clips into the repo
-hmh web --open        # open the GUI at http://127.0.0.1:8080/ and search
+hmh web --open        # open the GUI at http://127.0.0.1:8080/, search and play
 ```
 
 Setup details are in [docs/clips-and-gui.md](docs/clips-and-gui.md).
