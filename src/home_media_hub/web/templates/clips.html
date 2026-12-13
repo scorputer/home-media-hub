@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}Clips - Home media hub{% endblock %}
+{% block content %}
+<h1>Clips</h1>
+
+{% if not clips.configured %}
+  <p>Clip import isn't set up yet. Add a <code>[clips]</code> section with
+    <code>source</code> and <code>destination</code> to your config file, then
+    restart <code>hmh web</code>.</p>
+{% else %}
+  <table class="settings">
+    <tr>
+      <th>Source (USB stick share)</th>
+      <td><code>{{ clips.source }}</code></td>
+      <td>
+        {% if source_error %}
+          <span class="error">{{ source_error }}</span>
+        {% else %}
+          {{ source_count }} clip(s) on the stick
+        {% endif %}
+      </td>
+    </tr>
+    <tr>
+      <th>Destination</th>
+      <td><code>{{ clips.destination }}</code></td>
+      <td></td>
+    </tr>
+  </table>
+
+  <form method="post" action="{{ url_for('run_import') }}">
+    <button type="submit" {{ 'disabled' if source_error }}>Import new clips</button>
+    <span class="muted">Copies only clips not already collected. Nothing on the
+      stick is changed.</span>
+  </form>
+
+  <h2>Recently collected</h2>
+  {% if recent %}
+    <table>
+      <thead><tr><th>Camera</th><th>Date</th><th>File</th><th>Size</th></tr></thead>
+      <tbody>
+        {% for clip in recent %}
+          <tr>
+            <td>{{ clip.camera }}</td><td>{{ clip.day }}</td>
+            <td>{{ clip.name }}</td><td>{{ clip.size }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <p class="muted">Playing clips in the browser is planned for a later version.</p>
+  {% else %}
+    <p>No clips collected yet.</p>
+  {% endif %}
+{% endif %}
+{% endblock %}

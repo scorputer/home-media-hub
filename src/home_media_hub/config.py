@@ -61,12 +61,42 @@ class Thresholds:
 
 
 @dataclass(frozen=True)
+class ClipSettings:
+    """Where to copy Arlo video clips from and to (both optional).
+
+    ``source`` is where the hub's USB stick appears on the network (e.g.
+    the router's USB share); ``destination`` is where clips are collected.
+    The source is only ever read, never changed.
+    """
+
+    source: Path | None = None
+    destination: Path | None = None
+
+    @property
+    def configured(self):
+        """True when both folders are set."""
+        return self.source is not None and self.destination is not None
+
+
+@dataclass(frozen=True)
+class WebSettings:
+    """Where the browser GUI (``hmh web``) listens."""
+
+    # 127.0.0.1 means "this PC only". See docs before changing it.
+    host: str = "127.0.0.1"
+    port: int = 8080
+
+
+@dataclass(frozen=True)
 class Config:
     """The complete, validated application configuration."""
 
     arlo: ArloSettings
     thresholds: Thresholds
     data_dir: Path
+    # ``default_factory`` gives each Config its own default settings object.
+    clips: ClipSettings = field(default_factory=ClipSettings)
+    web: WebSettings = field(default_factory=WebSettings)
 
     @property
     def history_path(self):
@@ -106,7 +136,47 @@ def parse_config(raw, env):
     thresholds = _parse_thresholds(_section(raw, "thresholds"))
     storage = _section(raw, "storage")
     data_dir = Path(_optional_str(storage, "data_dir") or DEFAULT_DATA_DIR).expanduser()
-    return Config(arlo=arlo, thresholds=thresholds, data_dir=data_dir)
+    return Config(
+        arlo=arlo,
+        thresholds=thresholds,
+        data_dir=data_dir,
+        clips=_parse_clips(_section(raw, "clips")),
+        web=_parse_web(_section(raw, "web")),
+    )
+
+
+def _is_inside(inner, outer):
+    """True if folder ``inner`` is ``outer`` or somewhere beneath it.
+
+    Works on the text of the paths only (no disk or network access), so a
+    share that is temporarily offline doesn't stop the config loading.
+    """
+    inner = os.path.normcase(os.path.abspath(inner))
+    outer = os.path.normcase(os.path.abspath(outer))
+    return inner == outer or inner.startswith(outer.rstrip("\\/") + os.sep)
+
+
+def _parse_clips(section):
+    """Build :class:`ClipSettings`, checking the two folders make sense together."""
+    source = _optional_str(section, "source")
+    destination = _optional_str(section, "destination")
+    if (source is None) != (destination is None):
+        raise ConfigError("[clips] needs both 'source' and 'destination', or neither.")
+    if source is None:
+        return ClipSettings()
+    # Copying a folder into itself (or the other way round) would import the
+    # same clips over and over, so refuse it up front.
+    if _is_inside(destination, source) or _is_inside(source, destination):
+        raise ConfigError("[clips] 'source' and 'destination' must be separate folders.")
+    return ClipSettings(source=Path(source), destination=Path(destination))
+
+
+def _parse_web(section):
+    """Build :class:`WebSettings`."""
+    defaults = WebSettings()
+    host = _optional_str(section, "host") or defaults.host
+    port = _int_in_range(section, "port", defaults.port, 1, 65535)
+    return WebSettings(host=host, port=port)
 
 
 def _section(raw, name, required=False):

@@ -116,3 +116,29 @@ def test_old_database_is_upgraded_and_keeps_its_readings(tmp_path):
 
     with HistoryStore(path):  # Opening again must not try to re-add columns.
         pass
+
+
+def test_latest_readings_gives_newest_reading_per_device_hub_first(store):
+    store.record([make_status(device_id="CAM2", name="porch", battery_percent=80)],
+                 taken_at=NOW - timedelta(hours=2))
+    store.record([make_status(device_id="CAM2", name="porch", battery_percent=70),
+                  make_status(device_id="CAM1", name="Garden", battery_percent=50),
+                  make_status(device_id="HUB", name="Wamcams2",
+                              kind=DeviceKind.BASE_STATION, has_battery=False)],
+                 taken_at=NOW)
+    latest = store.latest_readings()
+    # Hub first, then cameras alphabetically ignoring case.
+    assert [r.status.name for r in latest] == ["Wamcams2", "Garden", "porch"]
+    assert latest[2].status.battery_percent == 70
+
+
+def test_latest_readings_is_empty_for_a_new_database(store):
+    assert store.latest_readings() == []
+    assert store.device_names() == {}
+
+
+def test_device_names_maps_serials_to_their_newest_name(store):
+    store.record([make_status(device_id="CAM1", name="old name")],
+                 taken_at=NOW - timedelta(days=1))
+    store.record([make_status(device_id="CAM1", name="es2")], taken_at=NOW)
+    assert store.device_names() == {"CAM1": "es2"}

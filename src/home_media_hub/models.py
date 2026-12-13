@@ -16,7 +16,8 @@ Beginner notes:
       such as 0% battery.
 """
 
-from dataclasses import dataclass
+from collections import Counter
+from dataclasses import dataclass, replace
 from enum import Enum
 
 
@@ -80,3 +81,32 @@ class HealthIssue:
     device_name: str
     severity: Severity
     message: str                      # Human-readable, e.g. "Battery low (12%)".
+
+
+# How many characters from the end of a serial number to show when two
+# devices share a name, e.g. "es2 (D3A59)". Enough to tell them apart,
+# short enough to read at a glance.
+SERIAL_SUFFIX_LENGTH = 5
+
+
+def distinct_names(devices):
+    """Give every device a name no other device shares.
+
+    Arlo lets two cameras have the same name. Where that happens, the end of
+    each one's serial number is added, so "es2" becomes "es2 (D3A59)" and
+    "es2 (D00D9)". Unique names are left alone.
+
+    :param devices: ``{serial number: name}``.
+    :return: ``{serial number: display name}``.
+    """
+    counts = Counter(devices.values())
+    return {
+        serial: f"{name} ({serial[-SERIAL_SUFFIX_LENGTH:]})" if counts[name] > 1 else name
+        for serial, name in devices.items()
+    }
+
+
+def with_distinct_names(statuses):
+    """Return ``statuses`` with names made distinct by :func:`distinct_names`."""
+    labels = distinct_names({s.device_id: s.name for s in statuses})
+    return [replace(s, name=labels[s.device_id]) for s in statuses]

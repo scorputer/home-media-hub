@@ -165,6 +165,23 @@ class HistoryStore:
         sql += " ORDER BY taken_at, id"
         return [self._row_to_reading(row) for row in self._conn.execute(sql, params)]
 
+    def latest_readings(self):
+        """Return the most recent reading for every device ever seen.
+
+        Ordered hub(s) first, then by name. Used by the GUI dashboard and to
+        name camera folders when importing clips.
+        """
+        sql = (
+            "SELECT * FROM readings WHERE id IN"
+            " (SELECT MAX(id) FROM readings GROUP BY device_id)"
+            " ORDER BY kind != 'base_station', lower(name), device_id"
+        )
+        return [self._row_to_reading(row) for row in self._conn.execute(sql)]
+
+    def device_names(self):
+        """Return ``{serial number: latest name}`` for every known device."""
+        return {r.status.device_id: r.status.name for r in self.latest_readings()}
+
     @staticmethod
     def _row_to_reading(row):
         status = DeviceStatus(

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "home-media-hub"
-version = "0.2.0"
+version = "0.3.0"
 description = "Local-first home media hub: Arlo camera health monitoring and DVD library tooling."
 readme = "README.md"
 license = "MIT"
@@ -14,6 +14,10 @@ dependencies = [
     # Unofficial Arlo client. Pinned to a minor range because the adapter
     # relies on a small amount of its internal structure (see docs/design.md).
     "pyaarlo>=0.8.0.27,<0.9",
+    # Local browser GUI (hmh web): Flask builds the pages, Waitress serves
+    # them. Waitress is a production-quality server that works on Windows.
+    "flask>=3,<4",
+    "waitress>=3,<4",
 ]
 
 [project.optional-dependencies]
@@ -28,6 +32,10 @@ hmh = "home_media_hub.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+# Ship the web GUI's HTML templates and CSS inside the package.
+[tool.setuptools.package-data]
+home_media_hub = ["web/templates/*.html", "web/static/*.css"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
