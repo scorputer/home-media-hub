@@ -20,3 +20,4 @@ uses [Semantic Versioning](https://semver.org/).
 - GitHub Actions CI: flake8 plus pytest with a 90% coverage minimum, on
   Windows and Linux, Python 3.11 and 3.13.
 - Documentation: README, design notes and Arlo setup guide.
+- MIT license.

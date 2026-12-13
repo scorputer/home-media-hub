@@ -106,6 +106,10 @@ docs/                 Design notes and setup guides
 
 See [CHANGELOG.md](CHANGELOG.md) for release history.
 
+## License
+
+[MIT](LICENSE)
+
 ## Known limitations
 
 - **USB storage status is not read yet.** pyaarlo has no named field for the
