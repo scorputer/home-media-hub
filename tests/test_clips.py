@@ -214,3 +214,25 @@ def test_collected_clips_with_identical_times_are_ordered_by_name(tmp_path):
         (day / name).write_bytes(b"x")
         os.utime(day / name, (1_000_000, 1_000_000))
     assert [c.name for c in collected_clips(tmp_path)] == ["clip2.mp4", "clip1.mp4", "clip0.mp4"]
+
+
+def test_real_stick_layout_numbered_folders_with_camera_id_in_file_name(stick, dest):
+    """The SmartHub's own layout: Arlo/000000/, Arlo/000001/, ... with the
+    camera's ID in each clip's file name. The six-digit folders must not be
+    taken for dates, so the day comes from the file's time."""
+    recorded = datetime(2026, 12, 10, 14, 30).timestamp()
+    make_clip(stick, "Arlo/000000/AB63367JD3A59_0001.mp4", mtime=recorded)
+    make_clip(stick, "Arlo/000000/5JX1867CB0DE7_0002.mp4", mtime=recorded)
+    make_clip(stick, "Arlo/000001/AB63367RD00D9_0003.mp4", mtime=recorded)
+    result = import_clips(stick, dest, DEVICES)
+    assert sorted(c.target.relative_to(dest).as_posix() for c in result.copied) == [
+        "es2 (D00D9)/2026-12-10/AB63367RD00D9_0003.mp4",
+        "es2 (D3A59)/2026-12-10/AB63367JD3A59_0001.mp4",
+        "p2/2026-12-10/5JX1867CB0DE7_0002.mp4",
+    ]
+
+
+def test_camera_id_in_lower_case_is_still_recognised(stick, dest):
+    make_clip(stick, "Arlo/000002/ab63367jd3a59_0004.mp4")
+    (plan,) = plan_import(stick, dest, DEVICES)
+    assert plan.camera == "es2 (D3A59)"

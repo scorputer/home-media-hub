@@ -140,8 +140,9 @@ the PC or shared by the router. Each clip goes to
   in the clip's path. Same-named cameras are kept apart with the end of
   their serial (`es2 (D3A59)`); `models.distinct_names` is shared with the
   report and dashboard so the names always match.
-- The day comes from a `YYYYMMDD` folder in the path, else the file's
-  modified time.
+- The day comes from the file's modified time. The SmartHub's numbered
+  folders (`Arlo/000000`, `000001`, ...) are six digits, so they are never
+  mistaken for a `YYYYMMDD` date folder, which is used if one exists.
 - Copies are written to `*.partial` and renamed when complete, so a crash
   can't leave a truncated clip that looks finished. Same name and size
   means "already collected"; a different clip with the same name gets a
@@ -166,6 +167,6 @@ the PC or shared by the router. Each clip goes to
   number until confirmed on real hardware.
 - **USB storage status:** which raw field (if any) reports the SmartHub's USB
   usage? To answer it, run `hmh dump-status` against the real hub.
-- **Stick folder layout:** the camera and day rules assume the serial number
-  and a `YYYYMMDD` folder appear in each clip's path. To be confirmed against
-  a real stick.
+- **Clip file names:** the hub puts the camera ID in each file name. If the
+  name also holds the recording time, that could replace the file's modified
+  time as the source of the day. Needs one real file name to confirm.

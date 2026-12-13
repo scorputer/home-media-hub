@@ -15,9 +15,13 @@ network share (or any folder), never from Arlo's cloud.
 The importer reads clips from an ordinary folder. Two common set-ups:
 
 - **Router USB share:** the stick is plugged into the router's USB port and
-  shared on the network, for example as `\\router\usb`. Arlo writes its
-  recordings into a folder on the stick, often named `arlo`.
-- **Stick plugged into the PC:** for example `E:\arlo`.
+  shared on the network, for example as `\\router\usb`.
+- **Stick plugged into the PC:** for example `E:\Arlo`.
+
+The SmartHub keeps its recordings in an `Arlo` folder on the stick, split
+into numbered folders (`000000`, `000001`, ...). Each clip's file name
+includes the ID of the camera that recorded it. Point `source` at the
+`Arlo` folder: the importer looks through all the numbered folders.
 
 Open the folder in File Explorer first and check you can play a clip.
 
@@ -33,7 +37,7 @@ Open your config file (`notepad $HOME\.home-media-hub\config.toml`) and add:
 ```toml
 [clips]
 # Where Arlo's recordings are (the USB stick, or a share of it).
-source = '\\router\usb\arlo'
+source = '\\router\usb\Arlo'
 # Where collected copies go. Created if missing.
 destination = 'D:\Arlo clips'
 ```
@@ -64,15 +68,16 @@ everything copied and `3` if any clip failed (each failure is listed with a
 
 Collected clips are laid out as `destination\<camera>\<YYYY-MM-DD>\<file>`:
 
-- **Camera:** if part of a clip's path contains a camera's serial number,
-  the clip goes in that camera's folder, named after the camera. The names
+- **Camera:** the camera ID in each clip's file name (its serial number)
+  picks the camera folder, named after the camera. The names
   come from `hmh check` history, so run at least one check first. Clips that
   can't be matched go in `unknown-camera`.
 - **Two cameras with the same name** (for example two called `es2`) get the
   end of their serial number added: `es2 (D3A59)` and `es2 (D00D9)`. The
   dashboard uses the same names.
-- **Day:** taken from a folder named like `20261212` in the clip's path, or
-  otherwise from the file's modified date.
+- **Day:** the date the file was last modified, which is when the hub
+  finished recording it. The copy keeps that time. (If a clip's path ever
+  contains a folder named like `20261212`, that date is used instead.)
 
 ### How copying is kept safe
 

@@ -19,6 +19,10 @@ Safety rules this module follows
 
 How clips are sorted
 --------------------
+The SmartHub writes clips into numbered folders, ``Arlo/000000``,
+``Arlo/000001`` and so on, with the camera's ID (its serial number) in
+each file name. They are collected as:
+
 ``<destination>/<camera>/<YYYY-MM-DD>/<file>.mp4``
 
 * Camera: if any folder or file name on the stick contains a camera's
@@ -26,7 +30,8 @@ How clips are sorted
   share a name get the end of their serial added, e.g. ``es2 (D3A59)``.
   Anything unrecognised goes to ``unknown-camera``: never silently dropped.
 * Date: from a ``YYYYMMDD`` folder name if there is one, otherwise from
-  the file's last-modified time.
+  the file's last-modified time. (The hub's six-digit numbered folders are
+  not dates, so on a real stick the file time is what's used.)
 """
 
 import re
