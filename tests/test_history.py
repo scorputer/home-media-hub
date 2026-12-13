@@ -1,5 +1,6 @@
 """Tests for the SQLite history store."""
 
+import sqlite3
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -68,3 +69,50 @@ def test_database_file_and_folder_are_created_and_persist(tmp_path):
     # Re-opening runs the schema again; it must not wipe existing data.
     with HistoryStore(path) as second:
         assert len(second.readings(now=NOW)) == 1
+
+
+def test_new_fields_round_trip(store):
+    status = make_status(charger_connected=True, power_save_mode=2)
+    store.record([status], taken_at=NOW)
+    (reading,) = store.readings(now=NOW)
+    assert reading.status.charger_connected is True
+    assert reading.status.power_save_mode == 2
+
+
+def test_readings_filter_by_device_id_keeps_same_named_devices_apart(store):
+    store.record([
+        make_status(device_id="AAA", name="es2", battery_percent=3),
+        make_status(device_id="BBB", name="es2", battery_percent=25),
+    ], taken_at=NOW)
+    (reading,) = store.readings(device_id="BBB", now=NOW)
+    assert reading.status.battery_percent == 25
+
+
+def test_old_database_is_upgraded_and_keeps_its_readings(tmp_path):
+    # Build a database exactly as version 0.1.0 created it, with one reading.
+    path = tmp_path / "history.sqlite3"
+    conn = sqlite3.connect(path)
+    conn.executescript("""
+        CREATE TABLE readings (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, taken_at TEXT NOT NULL,
+            device_id TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL,
+            model TEXT, has_battery INTEGER NOT NULL, battery_percent INTEGER,
+            is_charging INTEGER, signal_bars INTEGER, online INTEGER);
+    """)
+    conn.execute(
+        "INSERT INTO readings (taken_at, device_id, name, kind, has_battery, battery_percent)"
+        " VALUES (?, 'CAM1', 'Front Door', 'camera', 1, 55)",
+        (NOW.isoformat(),),
+    )
+    conn.commit()
+    conn.close()
+
+    with HistoryStore(path) as store:
+        (old,) = store.readings(now=NOW)
+        assert old.status.battery_percent == 55          # Kept.
+        assert old.status.power_save_mode is None        # New column, empty.
+        store.record([make_status(power_save_mode=3)], taken_at=NOW)
+        assert store.readings(now=NOW)[-1].status.power_save_mode == 3
+
+    with HistoryStore(path):  # Opening again must not try to re-add columns.
+        pass

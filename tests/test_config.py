@@ -146,3 +146,11 @@ def test_passwords_are_hidden_when_settings_are_printed():
     assert "arlo-pw-123" not in text
     assert "mail-pw-456" not in text
     assert "user@example.com" in text  # Non-secret settings still show.
+
+
+def test_days_left_warning_default_and_range():
+    assert parse_config(MINIMAL, env={}).thresholds.days_left_warning == 3
+    raw = {**MINIMAL, "thresholds": {"days_left_warning": 0}}
+    assert parse_config(raw, env={}).thresholds.days_left_warning == 0
+    with pytest.raises(ConfigError, match="between 0 and 365"):
+        parse_config({**MINIMAL, "thresholds": {"days_left_warning": 400}}, env={})

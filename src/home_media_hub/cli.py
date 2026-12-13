@@ -22,13 +22,15 @@ Exit codes (handy for Windows Task Scheduler or scripts)
 import argparse
 import json
 import sys
+from datetime import datetime, timezone
 
 from home_media_hub import __version__
 from home_media_hub.arlo_adapter import ArloError, ArloStatusSource
 from home_media_hub.config import ARLO_PASSWORD_ENV, ConfigError, load_config
 from home_media_hub.credentials import credential_problems
+from home_media_hub.drain import estimate_drain
 from home_media_hub.health import evaluate, worst_severity
-from home_media_hub.history import HistoryStore
+from home_media_hub.history import HistoryStore, Reading
 from home_media_hub.models import Severity
 from home_media_hub.report import format_history, format_report
 
@@ -36,6 +38,9 @@ EXIT_OK = 0
 EXIT_WARNING = 1
 EXIT_CRITICAL = 2
 EXIT_ERROR = 3
+
+# How far back to look in history when estimating battery drain.
+DRAIN_HISTORY_DAYS = 30
 
 
 def build_parser():
@@ -80,14 +85,38 @@ def _exit_code_for(issues):
     return EXIT_CRITICAL if worst is Severity.CRITICAL else EXIT_WARNING
 
 
+def _drain_estimates(statuses, config, recorded, now):
+    """Return {device_id: DrainEstimate} for every battery device.
+
+    :param recorded: True if this run's readings were already saved to
+        history; if not, they are added in memory so they still count.
+    """
+    battery_devices = [s for s in statuses if s.has_battery]
+    # With --no-record and no history yet, don't create an empty database.
+    if not recorded and not config.history_path.exists():
+        return {s.device_id: estimate_drain([Reading(now, s)]) for s in battery_devices}
+    estimates = {}
+    with HistoryStore(config.history_path) as store:
+        for status in battery_devices:
+            # By serial number, so two cameras with the same name stay apart.
+            readings = store.readings(device_id=status.device_id, days=DRAIN_HISTORY_DAYS,
+                                      now=now)
+            if not recorded:
+                readings.append(Reading(now, status))
+            estimates[status.device_id] = estimate_drain(readings)
+    return estimates
+
+
 def _cmd_check(args, config, source_factory, out):
     with source_factory(config) as source:
         statuses = source.fetch()
+    now = datetime.now(timezone.utc)
     if not args.no_record:
         with HistoryStore(config.history_path) as store:
-            store.record(statuses)
-    issues = evaluate(statuses, config.thresholds)
-    print(format_report(statuses, issues), file=out)
+            store.record(statuses, taken_at=now)
+    estimates = _drain_estimates(statuses, config, recorded=not args.no_record, now=now)
+    issues = evaluate(statuses, config.thresholds, estimates)
+    print(format_report(statuses, issues, estimates), file=out)
     return _exit_code_for(issues)
 
 

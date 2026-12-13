@@ -439,3 +439,15 @@ def test_stale_status_cache_from_older_versions_is_deleted(config):
         pass
     assert not stale.exists()
     assert session.exists()  # The sign-in session is kept.
+
+
+@pytest.mark.parametrize("attrs, connected, mode", [
+    ({"chargerTech": "Regular", "powerSaveMode": 2}, True, 2),
+    ({"chargerTech": "QuickCharger", "powerSaveMode": "3"}, True, 3),
+    ({"chargerTech": "None"}, False, None),
+    ({}, None, None),
+])
+def test_charger_and_power_mode_are_read(attrs, connected, mode):
+    status = device_to_status(FakeDevice("C", "C", attributes=attrs), DeviceKind.CAMERA)
+    assert status.charger_connected is connected
+    assert status.power_save_mode == mode

@@ -4,6 +4,7 @@ Only plain ASCII characters are used so the output displays correctly in
 any Windows console, log file or email, whatever its text encoding.
 """
 
+from home_media_hub.drain import DrainState
 from home_media_hub.health import worst_severity
 
 
@@ -13,7 +14,12 @@ def _fmt_battery(status):
         return "mains"
     if status.battery_percent is None:
         return "?"
-    suffix = " (charging)" if status.is_charging else ""
+    if status.is_charging:
+        suffix = " (charging)"
+    elif status.charger_connected:
+        suffix = " (plugged in)"  # Connected but not charging, e.g. already full.
+    else:
+        suffix = ""
     return f"{status.battery_percent}%{suffix}"
 
 
@@ -25,6 +31,31 @@ def _fmt_signal(status):
 def _fmt_online(status):
     """Status column text. OFFLINE is upper-case so it stands out."""
     return {True: "online", False: "OFFLINE", None: "?"}[status.online]
+
+
+def _fmt_power(status):
+    """Power column: Arlo's Power Management setting number, or "-"."""
+    return "-" if status.power_save_mode is None else str(status.power_save_mode)
+
+
+def _fmt_drain(status, estimate):
+    """Drain column, e.g. "4.0%/day", "learning", "stable" or "-"."""
+    if not status.has_battery or estimate is None:
+        return "-"
+    if estimate.state is DrainState.DRAINING:
+        return f"{estimate.percent_per_day:.1f}%/day"
+    if estimate.state is DrainState.ON_CHARGER:
+        return "-"
+    return estimate.state.value  # "learning", "charging" or "stable".
+
+
+def _fmt_days_left(estimate):
+    """Days-left column, e.g. "~3", "<1" or "-"."""
+    if estimate is None or estimate.state is not DrainState.DRAINING:
+        return "-"
+    if estimate.days_left < 1:
+        return "<1"
+    return f"~{round(estimate.days_left)}"
 
 
 def _format_table(headers, rows):
@@ -41,13 +72,20 @@ def _format_table(headers, rows):
     return "\n".join([line(headers), divider] + [line(row) for row in rows])
 
 
-def format_status_table(statuses):
-    """Return a table with one row per device."""
-    headers = ("Device", "Type", "Battery", "Signal", "Status")
-    rows = [
-        (s.name, s.kind.value, _fmt_battery(s), _fmt_signal(s), _fmt_online(s))
-        for s in statuses
-    ]
+def format_status_table(statuses, estimates=None):
+    """Return a table with one row per device.
+
+    :param estimates: Optional mapping of device_id to DrainEstimate.
+    """
+    estimates = estimates or {}
+    headers = ("Device", "Type", "Battery", "Signal", "Power", "Drain", "Days left", "Status")
+    rows = []
+    for s in statuses:
+        estimate = estimates.get(s.device_id)
+        rows.append((
+            s.name, s.kind.value, _fmt_battery(s), _fmt_signal(s), _fmt_power(s),
+            _fmt_drain(s, estimate), _fmt_days_left(estimate), _fmt_online(s),
+        ))
     return _format_table(headers, rows)
 
 
@@ -61,7 +99,7 @@ def format_issues(issues):
     )
 
 
-def format_report(statuses, issues):
+def format_report(statuses, issues, estimates=None):
     """Return the full report shown by ``hmh check``."""
     if not statuses:
         return "No Arlo devices found on this account."
@@ -69,7 +107,7 @@ def format_report(statuses, issues):
     summary = "OK" if worst is None else worst.value.upper()
     return "\n\n".join([
         f"Arlo health check: {summary}",
-        format_status_table(statuses),
+        format_status_table(statuses, estimates),
         format_issues(issues),
     ])
 

@@ -12,13 +12,29 @@ The rules, in plain English:
     3. A battery at or below ``battery_critical`` is CRITICAL, at or below
        ``battery_warning`` is a WARNING, unless it is currently charging.
     4. Signal at or below ``signal_warning`` bars is a WARNING.
+    5. A battery expected to run out within ``days_left_warning`` days is a
+       WARNING (skipped if the battery is already critically low, since
+       that issue is more urgent and says the same thing).
 """
 
+from home_media_hub.drain import DrainState
 from home_media_hub.models import DeviceKind, HealthIssue, Severity
 
 
-def evaluate_device(status, thresholds):
-    """Return the list of issues for a single device (possibly empty)."""
+def _describe_days(days):
+    """Turn a days-left number into friendly text."""
+    if days < 1:
+        return "less than a day"
+    rounded = round(days)
+    return f"about {rounded} day" + ("" if rounded == 1 else "s")
+
+
+def evaluate_device(status, thresholds, estimate=None):
+    """Return the list of issues for a single device (possibly empty).
+
+    :param estimate: Optional :class:`~home_media_hub.drain.DrainEstimate`
+        for this device, used by the "runs out soon" rule.
+    """
     issues = []
 
     # A small helper so each rule below reads as one short line.
@@ -54,6 +70,18 @@ def evaluate_device(status, thresholds):
         elif level <= thresholds.battery_warning:
             add(Severity.WARNING, f"Battery low ({level}%)")
 
+    # Rule 5: expected to run out soon (based on drain history).
+    already_critical = any(issue.severity is Severity.CRITICAL for issue in issues)
+    if (
+        estimate is not None
+        and estimate.state is DrainState.DRAINING
+        and thresholds.days_left_warning > 0
+        and estimate.days_left <= thresholds.days_left_warning
+        and not already_critical
+    ):
+        add(Severity.WARNING,
+            f"Battery expected to run out in {_describe_days(estimate.days_left)}")
+
     # Rule 4: weak signal. Unknown signal (None) is normal for wired devices
     # such as the SmartHub, so it is not treated as a problem.
     if status.signal_bars is not None and status.signal_bars <= thresholds.signal_warning:
@@ -62,13 +90,20 @@ def evaluate_device(status, thresholds):
     return issues
 
 
-def evaluate(statuses, thresholds):
+def evaluate(statuses, thresholds, estimates=None):
     """Return all issues for all devices, most severe first.
+
+    :param estimates: Optional mapping of device_id to DrainEstimate.
 
     ``sorted`` is stable, so devices keep their original order within the
     same severity.
     """
-    issues = [issue for status in statuses for issue in evaluate_device(status, thresholds)]
+    estimates = estimates or {}
+    issues = [
+        issue
+        for status in statuses
+        for issue in evaluate_device(status, thresholds, estimates.get(status.device_id))
+    ]
     return sorted(issues, key=lambda issue: issue.severity.rank, reverse=True)
 
 
