@@ -1,0 +1,22 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
+uses [Semantic Versioning](https://semver.org/).
+
+## [0.1.0] - Unreleased
+
+### Added
+- Phase 1: Arlo health checker.
+  - `hmh check`: reads battery, charging, signal and online status for the
+    SmartHub, cameras and doorbells; prints a report; exits 0/1/2/3.
+  - `hmh history`: shows stored readings from a local SQLite database.
+  - `hmh dump-status`: prints raw status fields with media links and
+    secrets removed, to help discover the USB storage field.
+  - Status-only Arlo adapter: media library and thumbnail fetching disabled,
+    enforced by a static guard-rail test and pyaarlo contract tests.
+  - TOML configuration with validated thresholds; passwords from
+    environment variables.
+- GitHub Actions CI: flake8 plus pytest with a 90% coverage minimum, on
+  Windows and Linux, Python 3.11 and 3.13.
+- Documentation: README, design notes and Arlo setup guide.
