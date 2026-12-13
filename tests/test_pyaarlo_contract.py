@@ -32,3 +32,23 @@ def test_media_refresh_methods_we_override_still_exist(method):
 def test_devices_offer_raw_attribute_lookup():
     from pyaarlo.device import ArloDevice
     assert callable(getattr(ArloDevice, "attribute", None))
+
+
+def test_save_state_false_disables_the_status_cache_file():
+    # If this breaks, pyaarlo would reload last run's readings at start-up.
+    from pyaarlo.cfg import ArloCfg
+
+    class _Quiet:
+        def debug(self, msg):
+            pass
+
+    assert ArloCfg(_Quiet(), save_state=False).state_file is None
+    assert ArloCfg(_Quiet(), save_state=True).state_file.endswith("aarlo.pickle")
+
+
+def test_live_values_are_stored_under_class_id_attribute_keys():
+    from pyaarlo.storage import ArloStorage
+    from pyaarlo.super import ArloSuper
+
+    assert callable(getattr(ArloSuper, "_to_storage_key", None))
+    assert callable(getattr(ArloStorage, "get_matching", None))

@@ -124,9 +124,15 @@ help add storage checks, run:
 hmh dump-status > status.json
 ```
 
-Look in `status.json` under `base_station:...` for anything that looks like
-storage (for example, size, free space or SD/USB state). The dump has media
-links and secrets removed, but review it yourself before sharing it.
+Each device appears as `kind:name (serial)` with two parts:
+
+- `device_list`: what Arlo's device list said at sign-in.
+- `live_status`: values the hub sent afterwards, such as `batteryLevel`,
+  `chargingState` and `chargerTech`.
+
+Look under the `base_station:...` entry for anything that looks like storage
+(for example, size, free space or SD/USB state). The dump has media links and
+secrets removed, but review it yourself before sharing it.
 
 ## Troubleshooting
 

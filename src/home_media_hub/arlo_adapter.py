@@ -60,6 +60,9 @@ _MAX_QUOTED_LOG = 300
 STATUS_TIMEOUT_SECONDS = 30.0
 _STATUS_POLL_SECONDS = 0.5
 
+# pyaarlo's old device-status cache file (see "save_state" below).
+_OLD_STATE_CACHE = "aarlo.pickle"
+
 # A device "has reported" once any of these values has arrived.
 _STATUS_KEYS = ("batteryLevel", "connectionState", "signalStrength")
 
@@ -267,6 +270,19 @@ def device_to_status(device, kind):
     )
 
 
+def _live_values(arlo, device):
+    """Return the status values pyaarlo has received for ``device``.
+
+    pyaarlo keeps them in its store under keys such as
+    ``ArloCamera/<serial>/chargingState``; we return ``{"chargingState": ...}``.
+    """
+    make_key = getattr(device, "_to_storage_key", None)
+    if make_key is None:
+        return {}
+    pattern = make_key("*")
+    return {key.rsplit("/", 1)[-1]: value for key, value in arlo.st.get_matching(pattern)}
+
+
 def _is_safe_key(key):
     """True if a raw attribute key is safe to show in a diagnostic dump."""
     lowered = str(key).lower()
@@ -341,6 +357,9 @@ class ArloStatusSource:
             )
         state_dir = Path(self._config.arlo_state_dir)
         state_dir.mkdir(parents=True, exist_ok=True)
+        # Versions before save_state=False left a status cache here. It is no
+        # longer read, but delete it so stale readings can't linger on disk.
+        (state_dir / _OLD_STATE_CACHE).unlink(missing_ok=True)
         kwargs = {
             "username": arlo.username,
             "password": arlo.password,
@@ -348,6 +367,10 @@ class ArloStatusSource:
             "tfa_type": arlo.tfa_type.upper(),  # pyaarlo expects "EMAIL"/"SMS".
             "storage_dir": str(state_dir),       # Session cache, not media.
             "save_session": True,                # Reuse sign-in between runs.
+            # Do NOT reuse device status from the previous run. pyaarlo would
+            # otherwise reload the last battery/signal values from disk at
+            # start-up, and we would report stale numbers as if they were new.
+            "save_state": False,
             "synchronous_mode": True,            # Finish start-up before returning.
             "wait_for_initial_setup": True,
             # Belt-and-braces media settings, in addition to the overrides:
@@ -444,13 +467,25 @@ class ArloStatusSource:
         """Return each device's raw (non-media, non-secret) attributes.
 
         Used by ``hmh dump-status`` to discover fields Arlo reports that we
-        do not read yet, such as the SmartHub's USB storage status.
+        do not read yet, such as charging details or the SmartHub's USB
+        storage status. Each device has two parts:
+
+        ``device_list``
+            What Arlo's device list said about it at sign-in.
+        ``live_status``
+            Values the hub sent afterwards (battery, charging, signal ...).
         """
+        arlo = self._require_connection()
         result = {}
         for device, kind in self._devices():
-            # ``_attrs`` is pyaarlo's private copy of what Arlo sent. Reading it
-            # is acceptable here because this is the one module allowed to
-            # depend on pyaarlo internals.
+            # ``_attrs`` and the storage keys are pyaarlo internals. Reading
+            # them is acceptable here because this is the one module allowed
+            # to depend on pyaarlo internals.
             raw = getattr(device, "_attrs", {}) or {}
-            result[f"{kind.value}:{device.name}"] = _filter_attributes(raw)
+            # The serial number keeps devices with the same name apart.
+            label = f"{kind.value}:{device.name} ({device.device_id})"
+            result[label] = {
+                "device_list": _filter_attributes(raw),
+                "live_status": _filter_attributes(_live_values(arlo, device)),
+            }
         return result

@@ -8,6 +8,7 @@ Nothing in the test suite talks to the real Arlo servers: the fakes below
 stand in for pyaarlo and its device objects.
 """
 
+import fnmatch
 import logging
 import types
 from pathlib import Path
@@ -32,6 +33,10 @@ class FakeDevice:
     def attribute(self, key, default=None):
         return self._values.get(key, default)
 
+    def _to_storage_key(self, attr):
+        # Same shape as pyaarlo: [class name, device id, attribute].
+        return ["FakeDevice", self.device_id, attr]
+
     # Media-related members that a real camera has. Accessing any of them in
     # a test means the code under test touched media, so they fail loudly.
     def _media_used(self, *args, **kwargs):
@@ -41,6 +46,21 @@ class FakeDevice:
     last_image = property(_media_used)
     get_snapshot = _media_used
     get_stream = _media_used
+
+
+class FakeStore:
+    """Mimics pyaarlo's key/value store of live device values."""
+
+    def __init__(self, devices):
+        self.db = {
+            f"FakeDevice/{device.device_id}/{key}": value
+            for device in devices
+            for key, value in device._values.items()
+        }
+
+    def get_matching(self, pattern):
+        joined = "/".join(pattern)
+        return [(key, value) for key, value in self.db.items() if fnmatch.fnmatch(key, joined)]
 
 
 def make_fake_pyaarlo(base_stations=(), cameras=(), doorbells=(), connected=True, error=None,
@@ -73,6 +93,7 @@ def make_fake_pyaarlo(base_stations=(), cameras=(), doorbells=(), connected=True
             self.base_stations = list(base_stations)
             self.cameras = list(cameras)
             self.doorbells = list(doorbells)
+            self.st = FakeStore(self.base_stations + self.cameras + self.doorbells)
             self.stop_calls = []
             FakePyArlo.instances.append(self)
 

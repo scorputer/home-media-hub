@@ -26,10 +26,18 @@ uses [Semantic Versioning](https://semver.org/).
   characters) without contacting Arlo. `hmh check` runs the same check
   first and refuses to sign in if it fails, to avoid Arlo lock-outs.
   `skip_password_check` in `[arlo]` turns the password check off.
+- `hmh dump-status` now shows each device's live status values (e.g.
+  charging and charger details) as well as the sign-in device list, and
+  labels devices with their serial number so same-named cameras stay apart.
 - Clear explanation when Arlo rejects the sign-in (Arlo error 9015), in
   place of pyaarlo's raw `error in new response=...` log lines.
 
 ### Fixed
+- Readings could be stale: pyaarlo saved every device's last status to
+  `aarlo.pickle` and reloaded it at the next start, so a run could report
+  the previous run's numbers (and skip waiting for fresh ones). The status
+  cache is now disabled and any old cache file is deleted; the sign-in
+  session cache is kept.
 - Cameras on a SmartHub showed as "mains" with no status, and the report
   said "OK". The hub sends camera status a few seconds after sign-in; the
   checker now waits for it (up to 30 seconds). Cameras are no longer

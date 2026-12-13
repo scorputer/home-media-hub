@@ -90,6 +90,8 @@ def test_connect_passes_status_only_settings(config):
     assert kwargs["library_days"] == 0
     assert kwargs["save_media_to"] == ""
     assert kwargs["synchronous_mode"] is True
+    assert kwargs["save_state"] is False  # Never reuse last run's readings.
+    assert kwargs["save_session"] is True  # But do keep the sign-in.
     assert kwargs["storage_dir"] == str(config.arlo_state_dir)
     assert config.arlo_state_dir.is_dir()  # Created for pyaarlo's session cache.
     assert "tfa_host" not in kwargs  # Only sent for IMAP.
@@ -213,12 +215,38 @@ def test_raw_attributes_strip_media_links_and_secrets(config):
     module = make_fake_pyaarlo(cameras=[camera])
     with ArloStatusSource(config, pyaarlo_module=module) as source:
         dump = source.raw_attributes()
-    assert dump == {
-        "camera:Driveway": {
-            "deviceName": "Driveway",
-            "properties": {"batteryLevel": 64, "nested": [{"keep": 1}]},
-        }
+    assert dump["camera:Driveway (CAM1)"]["device_list"] == {
+        "deviceName": "Driveway",
+        "properties": {"batteryLevel": 64, "nested": [{"keep": 1}]},
     }
+
+
+def test_raw_attributes_include_live_status_without_media_or_secrets(config):
+    live = dict(CAMERA_ATTRS, chargerTech="QuickCharger",
+                lastImageUrl="https://example.invalid/x.jpg", xToken="abc")
+    camera = FakeDevice("CAM1", "Driveway", attributes=live)
+    module = make_fake_pyaarlo(cameras=[camera])
+    with ArloStatusSource(config, pyaarlo_module=module) as source:
+        status = source.raw_attributes()["camera:Driveway (CAM1)"]["live_status"]
+    assert status == dict(CAMERA_ATTRS, chargerTech="QuickCharger")
+
+
+def test_raw_attributes_keep_devices_with_the_same_name_apart(config):
+    module = make_fake_pyaarlo(cameras=[
+        FakeDevice("CAM1", "es2", attributes=CAMERA_ATTRS),
+        FakeDevice("CAM2", "es2", attributes=CAMERA_ATTRS),
+    ])
+    with ArloStatusSource(config, pyaarlo_module=module) as source:
+        labels = sorted(source.raw_attributes())
+    assert labels == ["camera:es2 (CAM1)", "camera:es2 (CAM2)"]
+
+
+def test_live_status_is_empty_if_pyaarlo_changes_its_store_keys(config):
+    camera = FakeDevice("CAM1", "Driveway", attributes=CAMERA_ATTRS)
+    camera._to_storage_key = None  # Simulate a pyaarlo without this helper.
+    module = make_fake_pyaarlo(cameras=[camera])
+    with ArloStatusSource(config, pyaarlo_module=module) as source:
+        assert source.raw_attributes()["camera:Driveway (CAM1)"]["live_status"] == {}
 
 
 # --- the null media library --------------------------------------------------
@@ -399,3 +427,15 @@ def test_no_wait_when_cameras_already_reported_or_only_a_hub(config):
     with ArloStatusSource(config, pyaarlo_module=module, sleep=fake.sleep, clock=fake.clock):
         pass
     assert fake.sleeps == 0
+
+
+def test_stale_status_cache_from_older_versions_is_deleted(config):
+    config.arlo_state_dir.mkdir(parents=True)
+    stale = config.arlo_state_dir / "aarlo.pickle"
+    session = config.arlo_state_dir / "session.pickle"
+    stale.write_bytes(b"old readings")
+    session.write_bytes(b"sign-in session")
+    with ArloStatusSource(config, pyaarlo_module=make_fake_pyaarlo()):
+        pass
+    assert not stale.exists()
+    assert session.exists()  # The sign-in session is kept.

@@ -80,6 +80,7 @@ as healthy.
 |---|---|
 | Arlo password, IMAP password | Environment variables only (`HMH_ARLO_PASSWORD`, `HMH_TFA_PASSWORD`). |
 | Arlo session cache (to skip 2FA on each run) | `~/.home-media-hub/arlo-session/` |
+| Device status between runs | Not kept by pyaarlo (`save_state=False`), so every run reports fresh values. Only our own history database keeps past readings. |
 | Readings history | `~/.home-media-hub/history.sqlite3` |
 | Config (no secrets) | `~/.home-media-hub/config.toml` |
 
