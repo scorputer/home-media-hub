@@ -33,6 +33,9 @@ battery_warning = 30
 battery_critical = 15
 # Arlo reports signal strength as 0-5 bars. At or below this is a warning.
 signal_warning = 2
+# Warn when a battery is expected to run out within this many days, based on
+# its drain since the last charge. 0 turns this warning off.
+days_left_warning = 3
 
 [storage]
 # Where history (SQLite) and the Arlo session cache are kept.

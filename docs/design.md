@@ -97,8 +97,34 @@ secret (`url`, `image`, `video`, `token`, `auth`, ...) before printing.
 | Battery at or below `battery_warning` (default 30%), not charging | Warning |
 | Battery device with no reported level | Warning |
 | Signal at or below `signal_warning` (default 2/5 bars) | Warning |
+| Expected to run out within `days_left_warning` days (default 3), unless already critical | Warning |
+
+## Battery drain estimates
+
+`drain.py` is pure logic, with no Arlo or database code:
+
+1. Take one device's readings from the last 30 days, **by serial number** so
+   same-named cameras stay apart.
+2. Find the current discharge period: walk back from the newest reading and
+   stop at a reading taken on a charger, or at a rise of 3+ percentage points
+   (a recharge in between). Smaller rises are treated as Arlo's normal wobble.
+3. With at least 24 hours and 3 readings in that period, fit a least-squares
+   line through the battery levels; its slope is the drain in % per day.
+   Using every reading means one odd value barely moves the estimate.
+4. Days left = current % / drain rate. Drain under 0.1%/day is "stable".
+
+States shown: `learning` (not enough data), `charging`, plugged in (charger
+connected but not charging), `stable`, or a rate such as `4.0%/day`.
+
+History also stores each reading's **charger state** and **power mode**, so
+the effect of changing a camera's Power Management setting on its drain can
+be compared before and after. Databases from 0.1.0 gain these columns
+automatically on first open; existing readings are kept.
 
 ## Open questions
 
+- **Power mode names:** which `powerSaveMode` number (1/2/3) matches which
+  Arlo app setting (Best Battery Life / Optimized / Best Video)? Shown as the
+  number until confirmed on real hardware.
 - **USB storage status:** which raw field (if any) reports the SmartHub's USB
   usage? To answer it, run `hmh dump-status` against the real hub.
