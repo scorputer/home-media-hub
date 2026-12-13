@@ -12,9 +12,11 @@ from home_media_hub.clips import (
     ClipError,
     camera_choices,
     find_clips,
+    clean_folder_text,
     import_clips,
     index_clips,
     parse_clip_name,
+    scan_folder,
     search_clips,
 )
 
@@ -160,7 +162,7 @@ def test_one_failure_does_not_stop_the_others(stick, repo):
 
 
 def test_unreachable_stick_is_a_clear_error(tmp_path, repo):
-    with pytest.raises(ClipError, match="not reachable"):
+    with pytest.raises(ClipError, match="not found or not reachable"):
         import_clips(tmp_path / "offline", repo)
 
 
@@ -249,3 +251,65 @@ def test_search_by_camera_and_time_together(index):
                         end=datetime(2026, 11, 1)) == []
     assert len(search_clips(index, camera_key="5JX1867CB0DE7",
                             start=datetime(2026, 11, 1))) == 1
+
+
+# --- scanning and progress -----------------------------------------------------
+
+
+@pytest.mark.parametrize("typed, expected", [
+    (r"C:\test1", r"C:\test1"),
+    (r'  "C:\test 1"  ', r"C:\test 1"),   # Windows "Copy as path" adds quotes
+    ("   ", ""),
+])
+def test_clean_folder_text(typed, expected):
+    assert clean_folder_text(typed) == expected
+
+
+def test_scan_counts_new_and_already_imported_without_copying(stick, repo):
+    first = scan_folder(stick, repo)
+    assert (first.found, len(first.new), first.already) == (3, 3, 0)
+    assert not repo.exists()
+    import_clips(stick, repo)
+    make_clip(stick, "000009/5JX1867CB0DE7_00000099_20261201_101010.mp4")
+    second = scan_folder(stick, repo)
+    assert (second.found, len(second.new), second.already) == (4, 1, 3)
+
+
+def test_scan_accepts_quoted_paths_and_any_folder_layout(tmp_path, repo):
+    moved = tmp_path / "Moved clips" / "deep" / "er"
+    make_clip(moved, P2)
+    assert scan_folder(f'"{tmp_path / "Moved clips"}"', repo).found == 1
+
+
+@pytest.mark.parametrize("make_folder, message", [
+    (lambda tmp: "", "Enter the folder"),
+    (lambda tmp: tmp / "missing", "not found or not reachable"),
+    (lambda tmp: tmp / "repo", "outside the clip repo"),
+    (lambda tmp: tmp, "outside the clip repo"),            # contains the repo
+])
+def test_scan_refuses_unusable_folders(tmp_path, repo, make_folder, message):
+    repo.mkdir()
+    with pytest.raises(ClipError, match=message):
+        scan_folder(make_folder(tmp_path), repo)
+
+
+def test_progress_is_reported_after_every_new_clip(stick, repo):
+    calls = []
+    import_clips(stick, repo, progress=lambda done, total, clip: calls.append((done, total)))
+    assert calls == [(1, 3), (2, 3), (3, 3)]
+    calls.clear()
+    import_clips(stick, repo, progress=lambda done, total, clip: calls.append((done, total)))
+    assert calls == []  # Nothing new: no progress to report.
+
+
+def test_progress_still_reported_when_a_clip_appears_meanwhile(stick, repo):
+    """A clip copied by someone else between scan and copy counts as skipped."""
+    import shutil
+    scan = scan_folder(stick, repo)
+    repo.mkdir()
+    shutil.copy2(scan.new[0], repo / scan.new[0].name)
+    calls = []
+    result = import_clips(stick, repo, scan=scan,
+                          progress=lambda done, total, clip: calls.append(done))
+    assert calls == [1, 2, 3]
+    assert (len(result.copied), result.skipped) == (2, 1)

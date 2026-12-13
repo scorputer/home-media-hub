@@ -42,6 +42,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+from home_media_hub.config import is_inside
 from home_media_hub.models import distinct_names
 
 VIDEO_SUFFIXES = {".mp4"}
@@ -132,42 +133,102 @@ def _existing_copy_or_free_name(target, size):
         number += 1
 
 
-def import_clips(stick, repo, copy=shutil.copy2):
-    """Copy every new clip from the stick's numbered folders into the flat repo.
+@dataclass(frozen=True)
+class ScanResult:
+    """What a folder holds, compared with the repo."""
 
+    folder: Path
+    found: int          # Video files anywhere under the folder.
+    new: list           # Paths of those not yet in the repo, in import order.
+
+    @property
+    def already(self):
+        """How many of the videos are already in the repo."""
+        return self.found - len(self.new)
+
+
+def clean_folder_text(text):
+    """Tidy a typed or pasted folder path.
+
+    Windows' "Copy as path" wraps the path in double quotes, and pasting
+    often brings stray spaces, so both are removed.
+    """
+    return str(text).strip().strip('"').strip()
+
+
+def scan_folder(folder, repo):
+    """Find the videos under ``folder`` that are not yet in ``repo``.
+
+    Nothing is copied or changed. Used to show "N new clips to import"
+    before an import starts, and by the import itself.
+
+    :raises ClipError: if the folder can't be used as an import source.
+    """
+    text = clean_folder_text(folder)
+    if not text:
+        raise ClipError("Enter the folder to import clips from.")
+    folder, repo = Path(text), Path(repo)
+    if not folder.is_dir():
+        raise ClipError(
+            f"Folder not found or not reachable: {folder}. "
+            "If it's the USB stick, is it switched to the router?"
+        )
+    if is_inside(folder, repo) or is_inside(repo, folder):
+        raise ClipError("Choose a folder outside the clip repo (and not one containing it).")
+    clips = find_clips(folder)
+    new = [clip for clip in clips
+           if not _existing_copy_or_free_name(repo / clip.name, clip.stat().st_size)[0]]
+    return ScanResult(folder=folder, found=len(clips), new=new)
+
+
+def import_clips(folder, repo, copy=shutil.copy2, progress=None, scan=None):
+    """Copy every new clip from ``folder`` (and its sub-folders) into the flat repo.
+
+    :param folder: Usually the stick's ``Arlo`` folder, but any folder of
+        clips works, e.g. one they were moved to.
     :param copy: The copy function. ``shutil.copy2`` keeps each file's
         modified time; tests pass a failing one to check error handling.
-    :raises ClipError: if the stick or repo cannot be used at all.
+    :param progress: Optional ``progress(done, total, clip_path)``, called
+        after each new clip is handled, so a GUI can show "120 of 2812".
+    :param scan: Optional :class:`ScanResult` of ``folder`` made just before,
+        to save scanning the folder twice.
+    :raises ClipError: if the folder or repo cannot be used at all.
     :return: An :class:`ImportResult`. Individual clips that fail are
         listed in ``failed`` without stopping the rest of the import.
     """
-    stick, repo = Path(stick), Path(repo)
-    if not stick.is_dir():
-        raise ClipError(
-            f"Stick folder not reachable: {stick}. Is the USB stick switched to the router?"
-        )
+    repo = Path(repo)
+    scan = scan or scan_folder(folder, repo)
     try:
         repo.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
         raise ClipError(f"Clip repo not usable: {repo} ({exc})") from exc
 
-    result = ImportResult()
-    for clip in find_clips(stick):
-        partial = None
-        try:
-            already, target = _existing_copy_or_free_name(repo / clip.name, clip.stat().st_size)
-            if already:
-                result.skipped += 1
-                continue
-            partial = target.with_name(target.name + PARTIAL_SUFFIX)
-            copy(clip, partial)
-            partial.replace(target)  # Only now does the clip appear under its real name.
-            result.copied.append(target)
-        except OSError as exc:
-            result.failed.append((clip, str(exc)))
-            if partial is not None:
-                partial.unlink(missing_ok=True)  # Never leave half-copied files behind.
+    result = ImportResult(skipped=scan.already)
+    total = len(scan.new)
+    for done, clip in enumerate(scan.new, start=1):
+        _copy_one(clip, repo, copy, result)
+        if progress is not None:
+            progress(done, total, clip)
     return result
+
+
+def _copy_one(clip, repo, copy, result):
+    """Copy one clip into the repo, recording the outcome in ``result``."""
+    partial = None
+    try:
+        # Checked again here: another import may have copied it since the scan.
+        already, target = _existing_copy_or_free_name(repo / clip.name, clip.stat().st_size)
+        if already:
+            result.skipped += 1
+            return
+        partial = target.with_name(target.name + PARTIAL_SUFFIX)
+        copy(clip, partial)
+        partial.replace(target)  # Only now does the clip appear under its real name.
+        result.copied.append(target)
+    except OSError as exc:
+        result.failed.append((clip, str(exc)))
+        if partial is not None:
+            partial.unlink(missing_ok=True)  # Never leave half-copied files behind.
 
 
 # --- indexing and searching the repo -------------------------------------------

@@ -13,9 +13,10 @@ Sub-commands
 ``hmh check-credentials``
     Check the configured email and password for hidden characters
     WITHOUT contacting Arlo (so it can't count as a failed sign-in).
-``hmh import-clips``
-    Copy new video clips from the [clips] stick folder into the flat clip
-    repo. The stick is never changed.
+``hmh import-clips [--from FOLDER]``
+    Copy new video clips into the flat clip repo, from FOLDER or else from
+    the [clips] stick folder. Sub-folders are searched too. The folder
+    being imported from is never changed.
 ``hmh web``
     Start the browser GUI (see home_media_hub.web).
 
@@ -31,8 +32,13 @@ from datetime import datetime, timezone
 
 from home_media_hub import __version__
 from home_media_hub.arlo_adapter import ArloError, ArloStatusSource
-from home_media_hub.clips import ClipError, import_clips
-from home_media_hub.config import ARLO_PASSWORD_ENV, ConfigError, load_config
+from home_media_hub.clips import ClipError, import_clips, scan_folder
+from home_media_hub.config import (
+    ARLO_PASSWORD_ENV,
+    DEFAULT_CONFIG_PATH,
+    ConfigError,
+    load_config,
+)
 from home_media_hub.credentials import credential_problems
 from home_media_hub.drain import estimates_from_history
 from home_media_hub.health import evaluate, worst_severity
@@ -77,7 +83,11 @@ def build_parser():
         "check-credentials",
         help="Check the email and password for hidden characters (does not contact Arlo).",
     )
-    sub.add_parser("import-clips", help="Copy new video clips from the stick to the clip repo.")
+    clips = sub.add_parser("import-clips", help="Copy new video clips into the clip repo.")
+    clips.add_argument(
+        "--from", dest="folder", metavar="FOLDER",
+        help="Folder to import from (default: [clips] stick in the config).",
+    )
 
     web = sub.add_parser("web", help="Start the browser GUI.")
     web.add_argument("--open", action="store_true", help="Open it in your web browser.")
@@ -161,11 +171,27 @@ def _cmd_check_credentials(config, out):
     return EXIT_ERROR
 
 
-def _cmd_import_clips(config, out):
+# While importing, print a progress line every this many clips.
+PROGRESS_EVERY = 100
+
+
+def _cmd_import_clips(args, config, out):
     clips = config.clips
     if not clips.configured:
-        raise ConfigError("Set 'stick' and 'repo' in the [clips] section of your config.")
-    result = import_clips(clips.stick, clips.repo)
+        raise ConfigError("Set 'repo' in the [clips] section of your config.")
+    folder = args.folder or clips.stick
+    if folder is None:
+        raise ConfigError("Say where to import from: use --from FOLDER, or set 'stick' "
+                          "in the [clips] section of your config.")
+    scan = scan_folder(folder, clips.repo)
+    print(f"Found {scan.found} video(s) in {scan.folder}: {len(scan.new)} new, "
+          f"{scan.already} already in the repo.", file=out)
+
+    def progress(done, total, clip):
+        if done % PROGRESS_EVERY == 0 and done < total:
+            print(f"  copied {done} of {total}...", file=out, flush=True)
+
+    result = import_clips(scan.folder, clips.repo, progress=progress, scan=scan)
     print(f"Copied {len(result.copied)} new clip(s) to the repo, "
           f"skipped {result.skipped} already there.", file=out)
     for clip, error in result.failed:
@@ -177,7 +203,7 @@ def _cmd_web(args, config, out, serve):
     # Imported here so the other commands don't need Flask loaded.
     from home_media_hub.web import create_app
 
-    app = create_app(config)
+    app = create_app(config, config_path=args.config or DEFAULT_CONFIG_PATH)
     url = f"http://{config.web.host}:{config.web.port}/"
     print(f"Home media hub running at {url} (press Ctrl+C to stop)", file=out)
     if args.open:
@@ -213,7 +239,7 @@ def main(argv=None, source_factory=ArloStatusSource, out=None, err=None,
         if args.command == "check-credentials":
             return _cmd_check_credentials(config, out)
         if args.command == "import-clips":
-            return _cmd_import_clips(config, out)
+            return _cmd_import_clips(args, config, out)
         if args.command == "web":
             return _cmd_web(args, config, out, serve)
         return _cmd_dump_status(config, source_factory, out)

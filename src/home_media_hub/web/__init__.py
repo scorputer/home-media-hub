@@ -7,9 +7,10 @@ What it shows
   It reads *stored* readings only and never signs in to Arlo itself, so
   opening the page can't trigger two-factor prompts or failed sign-ins.
   Readings come from scheduled ``hmh check`` runs.
-* **Clips** (``/clips``): the stick and repo folders, an "Import new
-  clips" button, and a search of the repo by camera (one or all) and by a
-  date/time range. Search uses a normal GET form, so a search is just a
+* **Clips** (``/clips``): the repo folder (with a "Change" button), an
+  "Import new clips" button that opens a dialog (scan a folder, then
+  import with a progress bar), and a search of the repo by camera (one or
+  all) and by a date/time range. Search uses a normal GET form, so a search is just a
   URL you can bookmark, e.g. ``/clips?camera=AB63367JD3A59&start=...``.
   Each result has a Play link; the player appears above the results,
   with Newer/Older buttons to step through what the search found.
@@ -37,7 +38,6 @@ malicious page in your browser can't press the Import button for you.
 
 import secrets
 import shutil
-import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -45,8 +45,6 @@ from urllib.parse import urlsplit
 from flask import (
     Flask,
     abort,
-    flash,
-    redirect,
     render_template,
     request,
     send_from_directory,
@@ -58,16 +56,19 @@ from home_media_hub.clips import (
     VIDEO_SUFFIXES,
     ClipError,
     camera_choices,
-    find_clips,
-    import_clips,
+    clean_folder_text,
     index_clips,
+    scan_folder,
     search_clips,
 )
+from home_media_hub.config import ConfigError, is_inside
+from home_media_hub.config_file import save_setting
 from home_media_hub.drain import estimates_from_history
 from home_media_hub.health import evaluate, worst_severity
 from home_media_hub.history import HistoryStore
 from home_media_hub.models import with_distinct_names
 from home_media_hub.report import STATUS_HEADERS, status_cells
+from home_media_hub.web.import_job import ImportJob, start_thread
 
 # Number of recent clips listed on the Clips page.
 # Most search results shown on one page; the total is still reported.
@@ -135,6 +136,28 @@ def _search_from_args(args):
     return form, filters, errors
 
 
+def choose_repo(folder_text, stick, config_path):
+    """Check, create and save a new repo folder; return the new clip settings.
+
+    :raises ClipError: if the folder can't be used.
+    :raises ConfigError: if the config file can't be updated.
+    """
+    text = clean_folder_text(folder_text)
+    if not text:
+        raise ClipError("Enter the folder to keep clips in.")
+    repo = Path(text)
+    if not repo.is_absolute():
+        raise ClipError(f"Enter a full path, such as D:\\Arlo clips (got {text!r}).")
+    if stick is not None and (is_inside(repo, stick) or is_inside(stick, repo)):
+        raise ClipError("The repo must be outside the stick folder (and not contain it).")
+    try:
+        # "Created if missing." Also fails (FileExistsError) if it's a file.
+        repo.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise ClipError(f"Can't use {repo} as the repo: {exc}") from exc
+    return save_setting(config_path, "clips", "repo", str(repo)).clips
+
+
 def _same_origin(req):
     """True unless the request clearly came from a different website.
 
@@ -147,20 +170,29 @@ def _same_origin(req):
     return urlsplit(claimed).netloc == req.host
 
 
-def create_app(config, now=None, copy_file=shutil.copy2):
+def create_app(config, now=None, copy_file=shutil.copy2, run_import=start_thread,
+               config_path=None):
     """Build the Flask app for ``config``.
+
+    :param config_path: The config file, so the "Change" button can save a
+        new repo folder in it. Without it the repo can't be changed here.
 
     :param now: For tests: a function returning the current time.
     :param copy_file: For tests: the function used to copy each clip.
+    :param run_import: For tests: how the background import is started
+        (tests run it straight away instead of on a thread).
     """
     app = Flask(__name__)
     # A fresh random key each start; only used for one-off flash messages.
     app.secret_key = secrets.token_hex(32)
     app.config["HMH_CONFIG"] = config
+    # The clip settings can change while the app runs (the repo "Change"
+    # button), so everything reads them from here, not from ``config``.
+    live = {"clips": config.clips}
     now = now or (lambda: datetime.now(timezone.utc))
-    import_lock = threading.Lock()  # Only one import at a time.
-    # Stored on the app so tests can check the "already running" message.
-    app.extensions["hmh_import_lock"] = import_lock
+    import_job = ImportJob(copy=copy_file, runner=run_import)
+    # Stored on the app so tests can look at it.
+    app.extensions["hmh_import_job"] = import_job
 
     @app.before_request
     def refuse_cross_site_posts():
@@ -179,6 +211,11 @@ def create_app(config, now=None, copy_file=shutil.copy2):
     @app.context_processor
     def common_values():
         return {"version": __version__}
+
+    @app.template_filter("thousands")
+    def thousands(number):
+        """In templates, ``{{ 2813 | thousands }}`` shows "2,813"."""
+        return f"{number:,}"
 
     @app.get("/")
     def dashboard():
@@ -205,18 +242,10 @@ def create_app(config, now=None, copy_file=shutil.copy2):
 
     @app.get("/clips")
     def clips_page():
-        clips = config.clips
+        clips = live["clips"]
         if not clips.configured:
-            return render_template("clips.html", clips=clips)
-        stick_count, stick_error = None, None
-        try:
-            if clips.stick.is_dir():
-                stick_count = len(find_clips(clips.stick))
-            else:
-                stick_error = "Not reachable. Is the USB stick switched to the router?"
-        except OSError as exc:
-            stick_error = f"Not reachable ({exc})"
-
+            return render_template("clips.html", clips=clips,
+                                   can_change_repo=config_path is not None)
         form, filters, errors = _search_from_args(request.args)
         index = index_clips(clips.repo, _device_names(config))
         # If the form had a mistake, show everything rather than a wrong subset.
@@ -257,8 +286,6 @@ def create_app(config, now=None, copy_file=shutil.copy2):
         return render_template(
             "clips.html",
             clips=clips,
-            stick_count=stick_count,
-            stick_error=stick_error,
             repo_count=len(index),
             cameras=camera_choices(index),
             all_cameras=ALL_CAMERAS,
@@ -268,6 +295,7 @@ def create_app(config, now=None, copy_file=shutil.copy2):
             total=len(found),
             playing=playing,
             play_error=play_error,
+            can_change_repo=config_path is not None,
             results=[row(clip) for clip in found[:SEARCH_RESULT_LIMIT]],
         )
 
@@ -281,31 +309,67 @@ def create_app(config, now=None, copy_file=shutil.copy2):
         answers "range" requests, which is what lets the player jump to
         any point in a clip without downloading all of it first.
         """
-        clips = config.clips
+        clips = live["clips"]
         if not clips.configured or Path(name).suffix.lower() not in VIDEO_SUFFIXES:
             abort(404)
         return send_from_directory(clips.repo, name, mimetype="video/mp4", conditional=True)
 
-    @app.post("/clips/import")
-    def run_import():
-        clips = config.clips
-        if not clips.configured:
-            flash("Set 'stick' and 'repo' in the [clips] section of your config.", "error")
-            return redirect(url_for("clips_page"))
-        if not import_lock.acquire(blocking=False):
-            flash("An import is already running.", "error")
-            return redirect(url_for("clips_page"))
+    def json_folder():
+        """The folder typed into the import dialog (sent as JSON)."""
+        data = request.get_json(silent=True) or {}
+        return str(data.get("folder", ""))
+
+    @app.post("/clips/import/scan")
+    def scan_for_import():
+        """Count the videos in a folder, and how many are new. Copies nothing."""
+        if not live["clips"].configured:
+            return {"error": "Choose a repo folder first."}, 400
         try:
-            result = import_clips(clips.stick, clips.repo, copy=copy_file)
+            scan = scan_folder(json_folder(), live["clips"].repo)
         except ClipError as exc:
-            flash(str(exc), "error")
-        else:
-            flash(f"Copied {len(result.copied)} new clip(s) to the repo; "
-                  f"{result.skipped} already there.", "ok")
-            for clip, error in result.failed:
-                flash(f"Failed: {clip.name}: {error}", "error")
-        finally:
-            import_lock.release()
-        return redirect(url_for("clips_page"))
+            return {"error": str(exc)}, 400
+        return {"folder": str(scan.folder), "found": scan.found,
+                "new": len(scan.new), "already": scan.already}
+
+    @app.post("/clips/import/start")
+    def start_import():
+        """Start copying a folder's new clips in the background."""
+        repo = live["clips"].repo
+        if repo is None:
+            return {"error": "Choose a repo folder first."}, 400
+        if import_job.snapshot()["state"] == "running":
+            return {"error": "An import is already running."}, 409
+        try:
+            # Scanned again (not trusted from the dialog), so the numbers are
+            # current and the folder is checked on the server.
+            scan = scan_folder(json_folder(), repo)
+        except ClipError as exc:
+            return {"error": str(exc)}, 400
+        if not import_job.start(scan, repo):
+            return {"error": "An import is already running."}, 409
+        return import_job.snapshot(), 202
+
+    @app.get("/clips/import/status")
+    def import_status():
+        """How far the current or last import has got (polled by the dialog)."""
+        return import_job.snapshot()
+
+    @app.post("/clips/repo")
+    def change_repo():
+        """Save a new repo folder in config.toml and start using it.
+
+        Clips already in the old repo are not moved; the app simply copies
+        to, and searches, the new folder from now on.
+        """
+        if config_path is None:
+            return {"error": "The repo can't be changed here: no config file is known."}, 400
+        if import_job.snapshot()["state"] == "running":
+            return {"error": "Wait for the import to finish first."}, 409
+        try:
+            new_clips = choose_repo(json_folder(), live["clips"].stick, config_path)
+        except (ClipError, ConfigError) as exc:
+            return {"error": str(exc)}, 400
+        live["clips"] = new_clips
+        return {"repo": str(new_clips.repo)}
 
     return app

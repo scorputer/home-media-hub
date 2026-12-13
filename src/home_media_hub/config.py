@@ -62,12 +62,16 @@ class Thresholds:
 
 @dataclass(frozen=True)
 class ClipSettings:
-    """Where to copy Arlo video clips from and to (both optional).
+    """Where Arlo video clips are copied from and to.
 
-    ``stick`` is the hub's ``Arlo`` folder on its USB stick, wherever it can
-    be reached (e.g. the router's USB share). It is only ever read, never
-    changed. ``repo`` is the clip repository: one flat folder that all clips
-    are copied into, and that the GUI indexes and searches.
+    ``repo`` is the clip repository: one flat folder that all clips are
+    copied into, and that the GUI indexes and searches. It can also be set
+    from the GUI's "Change" button.
+
+    ``stick`` (optional) is the hub's ``Arlo`` folder on its USB stick,
+    wherever it can be reached (e.g. the router's USB share). It is the
+    folder ``hmh import-clips`` reads by default and the one the GUI's
+    import dialog suggests. It is only ever read, never changed.
     """
 
     stick: Path | None = None
@@ -75,8 +79,8 @@ class ClipSettings:
 
     @property
     def configured(self):
-        """True when both folders are set."""
-        return self.stick is not None and self.repo is not None
+        """True when the repo folder is set (the stick folder is optional)."""
+        return self.repo is not None
 
 
 @dataclass(frozen=True)
@@ -146,7 +150,7 @@ def parse_config(raw, env):
     )
 
 
-def _is_inside(inner, outer):
+def is_inside(inner, outer):
     """True if folder ``inner`` is ``outer`` or somewhere beneath it.
 
     Works on the text of the paths only (no disk or network access), so a
@@ -167,13 +171,15 @@ def _parse_clips(section):
             )
     stick = _optional_str(section, "stick")
     repo = _optional_str(section, "repo")
-    if (stick is None) != (repo is None):
-        raise ConfigError("[clips] needs both 'stick' and 'repo', or neither.")
-    if stick is None:
+    if repo is None:
+        if stick is not None:
+            raise ConfigError("[clips] 'stick' needs a 'repo' to copy clips into.")
         return ClipSettings()
+    if stick is None:
+        return ClipSettings(repo=Path(repo))
     # Copying a folder into itself (or the other way round) would import the
     # same clips over and over, so refuse it up front.
-    if _is_inside(repo, stick) or _is_inside(stick, repo):
+    if is_inside(repo, stick) or is_inside(stick, repo):
         raise ConfigError("[clips] 'stick' and 'repo' must be separate folders.")
     return ClipSettings(stick=Path(stick), repo=Path(repo))
 

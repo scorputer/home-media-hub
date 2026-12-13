@@ -255,6 +255,7 @@ def test_import_clips_copies_then_skips_on_second_run(clips_config_file):
     path, _, repo = clips_config_file
     code, out, _ = run(["--config", str(path), "import-clips"])
     assert code == EXIT_OK
+    assert "Found 1 video(s)" in out and "1 new, 0 already in the repo." in out
     assert "Copied 1 new clip(s) to the repo, skipped 0 already there." in out
     assert [p.name for p in repo.iterdir()] == ["AB63367JD3A59_00000a1a_20261031_203141.mp4"]
     code, out, _ = run(["--config", str(path), "import-clips"])
@@ -265,7 +266,7 @@ def test_import_clips_reports_failures_with_error_code(clips_config_file, monkey
     import home_media_hub.cli as cli_module
     from home_media_hub.clips import ImportResult
     path, stick, _ = clips_config_file
-    monkeypatch.setattr(cli_module, "import_clips", lambda *args: ImportResult(
+    monkeypatch.setattr(cli_module, "import_clips", lambda *args, **kwargs: ImportResult(
         copied=[], skipped=0, failed=[(stick / "bad.mp4", "disk full")]))
     code, out, _ = run(["--config", str(path), "import-clips"])
     assert code == EXIT_ERROR
@@ -323,3 +324,44 @@ def test_check_report_tells_same_named_cameras_apart_but_history_keeps_real_name
     assert "es2 (D3A59): Battery" in out and "es2 (D00D9)" in out
     with HistoryStore(data_dir / "history.sqlite3") as store:
         assert set(store.device_names().values()) == {"es2"}
+
+
+def test_import_clips_from_another_folder(clips_config_file, tmp_path):
+    path, _, repo = clips_config_file
+    moved = tmp_path / "moved" / "anything"
+    moved.mkdir(parents=True)
+    (moved / "5JX1867CB0DE7_00000001_20260814_214120.mp4").write_bytes(b"v")
+    code, out, _ = run(["--config", str(path), "import-clips", "--from", str(moved)])
+    assert code == EXIT_OK
+    assert f"in {moved}" in out
+    assert [p.name for p in repo.iterdir()] == ["5JX1867CB0DE7_00000001_20260814_214120.mp4"]
+
+
+def test_import_clips_needs_a_folder_when_no_stick_is_set(config_file, tmp_path):
+    path, _ = config_file
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(f'\n[clips]\nrepo = "{(tmp_path / "repo").as_posix()}"\n')
+    code, _, err = run(["--config", str(path), "import-clips"])
+    assert code == EXIT_ERROR
+    assert "--from FOLDER" in err
+
+
+def test_import_clips_prints_progress_for_big_imports(clips_config_file, monkeypatch):
+    import home_media_hub.cli as cli_module
+    path, stick, _ = clips_config_file
+    for number in range(4):
+        (stick / "000001" / f"clip{number}.mp4").parent.mkdir(exist_ok=True)
+        (stick / "000001" / f"clip{number}.mp4").write_bytes(b"v")
+    monkeypatch.setattr(cli_module, "PROGRESS_EVERY", 2)
+    _, out, _ = run(["--config", str(path), "import-clips"])
+    assert "copied 2 of 5..." in out and "copied 4 of 5..." in out
+    assert "copied 5 of 5" not in out  # The final line says it instead.
+
+
+def test_web_passes_the_config_file_so_repo_can_be_changed(config_file, monkeypatch):
+    import webbrowser
+    monkeypatch.setattr(webbrowser, "open", lambda url: None)
+    path, _ = config_file
+    _, _, served = _run_web(path)
+    page = served["app"].test_client().get("/clips").get_data(as_text=True)
+    assert "Choose repo folder" in page

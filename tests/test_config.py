@@ -174,13 +174,15 @@ def test_clips_folders_are_read_as_paths(tmp_path):
     assert config.clips.repo == tmp_path / "clips"
 
 
-@pytest.mark.parametrize("clips", [
-    {"stick": "stick"},
-    {"repo": "clips"},
-])
-def test_clips_needs_both_folders_or_neither(clips):
-    with pytest.raises(ConfigError, match="both 'stick' and 'repo'"):
-        parse_config(dict(MINIMAL, clips=clips), env={})
+def test_repo_alone_is_enough(tmp_path):
+    config = parse_config(dict(MINIMAL, clips={"repo": str(tmp_path / "clips")}), env={})
+    assert config.clips.configured is True
+    assert config.clips.stick is None
+
+
+def test_stick_without_repo_is_an_error():
+    with pytest.raises(ConfigError, match="'stick' needs a 'repo'"):
+        parse_config(dict(MINIMAL, clips={"stick": "stick"}), env={})
 
 
 @pytest.mark.parametrize("stick, repo", [

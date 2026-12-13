@@ -1,0 +1,53 @@
+{# Dialog boxes for the Clips page. static/clips.js opens them and talks
+   to the server; the ids and data- attributes below are what it looks for. #}
+
+<dialog id="import-dialog" class="dialog"
+        data-scan-url="{{ url_for('scan_for_import') }}"
+        data-start-url="{{ url_for('start_import') }}"
+        data-status-url="{{ url_for('import_status') }}">
+  <h2>Import new clips</h2>
+
+  {# Step 1: choose a folder and scan it. #}
+  <div data-step="choose">
+    <label for="import-folder">Folder to import from</label>
+    <input id="import-folder" type="text" spellcheck="false"
+           value="{{ clips.stick or '' }}"
+           placeholder="e.g. \\router\usb\Arlo or E:\Arlo">
+    <p class="muted">The USB stick's <code>Arlo</code> folder, or any folder the
+      clips were moved to. Sub-folders are searched too. Nothing in it is changed.</p>
+    <p class="dialog-message" data-role="scan-message" role="status"></p>
+    <div class="dialog-buttons">
+      <button type="button" class="secondary" data-close>Cancel</button>
+      <button type="button" data-action="scan">Scan folder</button>
+      <button type="button" data-action="start" hidden></button>
+    </div>
+  </div>
+
+  {# Step 2: the import running, then its result. #}
+  <div data-step="progress" hidden>
+    <p data-role="progress-text" role="status">Starting&hellip;</p>
+    <progress data-role="progress-bar" max="1" value="0"></progress>
+    <p class="muted" data-role="progress-current"></p>
+    <ul class="dialog-failures" data-role="failures"></ul>
+    <div class="dialog-buttons">
+      <button type="button" data-action="finish" hidden>Close</button>
+    </div>
+    <p class="muted" data-role="progress-note">You can close this window: the import
+      keeps going, and reopening it shows the progress.</p>
+  </div>
+</dialog>
+
+<dialog id="repo-dialog" class="dialog" data-save-url="{{ url_for('change_repo') }}">
+  <h2>Repo folder</h2>
+  <label for="repo-folder">Folder to keep clips in</label>
+  <input id="repo-folder" type="text" spellcheck="false"
+         value="{{ clips.repo or '' }}" placeholder="e.g. D:\Arlo clips">
+  <p class="muted">Created if it doesn't exist. Saved in your config file.
+    Clips already in the current repo are not moved: the app simply uses the
+    new folder from now on.</p>
+  <p class="dialog-message" data-role="repo-message" role="status"></p>
+  <div class="dialog-buttons">
+    <button type="button" class="secondary" data-close>Cancel</button>
+    <button type="button" data-action="save-repo">Save</button>
+  </div>
+</dialog>

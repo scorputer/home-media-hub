@@ -35,7 +35,7 @@ where = ["src"]
 
 # Ship the web GUI's HTML templates and CSS inside the package.
 [tool.setuptools.package-data]
-home_media_hub = ["web/templates/*.html", "web/static/*.css"]
+home_media_hub = ["web/templates/*.html", "web/static/*.css", "web/static/*.js"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
