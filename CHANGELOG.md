@@ -30,6 +30,11 @@ uses [Semantic Versioning](https://semver.org/).
   place of pyaarlo's raw `error in new response=...` log lines.
 
 ### Fixed
+- Cameras on a SmartHub showed as "mains" with no status, and the report
+  said "OK". The hub sends camera status a few seconds after sign-in; the
+  checker now waits for it (up to 30 seconds). Cameras are no longer
+  assumed mains-powered when Arlo has not said so, and a camera that sends
+  no status at all is reported as a warning.
 - Setup docs and README now set passwords with single quotes; double quotes
   let PowerShell silently alter passwords containing `$` or backticks.
 - Passwords no longer appear if the settings object is ever printed.

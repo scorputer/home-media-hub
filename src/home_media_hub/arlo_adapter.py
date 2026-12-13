@@ -25,6 +25,7 @@ fixing one file, and the rest of the project can be tested with fakes.
 
 import importlib
 import logging
+import time
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -53,6 +54,14 @@ WRONG_CREDENTIALS_MESSAGE = (
 
 # Longest pyaarlo message we will quote back to the user.
 _MAX_QUOTED_LOG = 300
+
+# After signing in, how long to wait for cameras to report their status,
+# and how often to check. See ArloStatusSource._wait_for_child_status.
+STATUS_TIMEOUT_SECONDS = 30.0
+_STATUS_POLL_SECONDS = 0.5
+
+# A device "has reported" once any of these values has arrived.
+_STATUS_KEYS = ("batteryLevel", "connectionState", "signalStrength")
 
 # Raw-attribute names that might point at recordings, images or secrets.
 # ``raw_attributes()`` drops any key containing one of these words so the
@@ -220,6 +229,11 @@ def _to_charging(charging_state):
     return str(charging_state).lower() == "on"
 
 
+def _has_status(device):
+    """True once Arlo has sent at least one status value for ``device``."""
+    return any(device.attribute(key) is not None for key in _STATUS_KEYS)
+
+
 def device_to_status(device, kind):
     """Convert one pyaarlo device object into a :class:`DeviceStatus`.
 
@@ -230,16 +244,22 @@ def device_to_status(device, kind):
     returns ``None`` instead, which we keep as "unknown".
     """
     battery_tech = device.attribute("batteryTech")
-    # pyaarlo uses the *string* "None" to mean "this device has no battery".
-    has_battery = battery_tech not in (None, "None")
     battery = _to_int(device.attribute("batteryLevel"))
+    if kind is DeviceKind.BASE_STATION:
+        # Hubs are mains-powered unless Arlo reports a battery for them.
+        has_battery = battery_tech not in (None, "None") or battery is not None
+    else:
+        # Cameras and doorbells are assumed to have a battery unless Arlo
+        # explicitly says they don't (pyaarlo uses the *string* "None" for
+        # that). Assuming "mains" when nothing was reported would hide a
+        # flat battery behind a healthy-looking report.
+        has_battery = battery_tech != "None" or battery is not None
     return DeviceStatus(
         device_id=str(device.device_id),
         name=str(device.name),
         kind=kind,
         model=device.model_id,
-        # Some devices report a level without a battery type; trust the level.
-        has_battery=has_battery or battery is not None,
+        has_battery=has_battery,
         battery_percent=battery,
         is_charging=_to_charging(device.attribute("chargingState")),
         signal_bars=_to_int(device.attribute("signalStrength")),
@@ -276,10 +296,16 @@ class ArloStatusSource:
         package so the tests never touch the real Arlo servers.
     """
 
-    def __init__(self, config, pyaarlo_module=None):
+    def __init__(self, config, pyaarlo_module=None, status_timeout=STATUS_TIMEOUT_SECONDS,
+                 sleep=time.sleep, clock=time.monotonic):
         self._config = config
         self._module = pyaarlo_module
         self._arlo = None  # Set by connect(); None means "not connected".
+        # How long to wait for camera status after signing in, and the
+        # functions used to wait. Tests pass fakes so they run instantly.
+        self._status_timeout = status_timeout
+        self._sleep = sleep
+        self._clock = clock
 
     # -- context manager support -------------------------------------------------
 
@@ -367,6 +393,24 @@ class ArloStatusSource:
             client.stop(logout=False)
             raise ArloConnectionError(explain_sign_in_failure(log_messages))
         self._arlo = client
+        self._wait_for_child_status()
+
+    def _wait_for_child_status(self):
+        """Wait until every camera/doorbell has reported its status.
+
+        Base stations such as the SmartHub send their cameras' status as a
+        separate message shortly *after* sign-in. Reading straight away
+        gives empty values, so we check every half second until each
+        device has reported or ``status_timeout`` seconds have passed.
+        Devices still silent after that are reported as "no status received".
+        """
+        arlo = self._require_connection()
+        children = list(arlo.cameras) + list(arlo.doorbells)
+        deadline = self._clock() + self._status_timeout
+        while not all(_has_status(device) for device in children):
+            if self._clock() >= deadline:
+                return
+            self._sleep(_STATUS_POLL_SECONDS)
 
     def close(self):
         """Disconnect. Safe to call more than once."""

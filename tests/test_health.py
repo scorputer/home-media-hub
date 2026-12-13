@@ -86,3 +86,21 @@ def test_worst_severity(thresholds):
     assert worst_severity(warn) is Severity.WARNING
     both = evaluate([make_status(battery_percent=25), make_status(online=False)], thresholds)
     assert worst_severity(both) is Severity.CRITICAL
+
+
+def test_camera_with_no_status_at_all_is_a_warning_not_healthy(thresholds):
+    silent = make_status(battery_percent=None, signal_bars=None, online=None)
+    assert messages(evaluate_device(silent, thresholds)) == [
+        (Severity.WARNING, "No status received from Arlo"),
+    ]
+
+
+def test_silent_doorbell_is_also_a_warning(thresholds):
+    silent = make_status(kind=DeviceKind.DOORBELL, battery_percent=None, signal_bars=None,
+                         online=None)
+    assert worst_severity(evaluate_device(silent, thresholds)) is Severity.WARNING
+
+
+def test_partial_status_uses_the_normal_rules(thresholds):
+    # Only the online flag is missing: that alone is not a problem.
+    assert evaluate_device(make_status(online=None), thresholds) == []

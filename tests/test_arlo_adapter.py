@@ -209,7 +209,8 @@ def test_raw_attributes_strip_media_links_and_secrets(config):
             "nested": [{"authToken": "abc", "keep": 1}],
         },
     }
-    module = make_fake_pyaarlo(cameras=[FakeDevice("CAM1", "Driveway", raw=raw)])
+    camera = FakeDevice("CAM1", "Driveway", attributes=CAMERA_ATTRS, raw=raw)
+    module = make_fake_pyaarlo(cameras=[camera])
     with ArloStatusSource(config, pyaarlo_module=module) as source:
         dump = source.raw_attributes()
     assert dump == {
@@ -315,3 +316,86 @@ def test_explain_sign_in_failure(messages, expected):
 def test_explain_sign_in_failure_truncates_long_messages():
     text = explain_sign_in_failure(["x" * 1000])
     assert text.endswith("x" * 300 + "...")
+
+
+# --- battery assumptions -------------------------------------------------------
+
+
+def test_camera_with_no_battery_info_is_not_assumed_mains_powered():
+    # Before this fix, an empty camera showed as "mains" and looked healthy.
+    status = device_to_status(FakeDevice("CAM1", "es1"), DeviceKind.CAMERA)
+    assert status.has_battery is True
+    assert status.battery_percent is None
+
+
+def test_camera_is_mains_only_when_arlo_says_so():
+    camera = FakeDevice("CAM1", "Porch", attributes={"batteryTech": "None"})
+    assert device_to_status(camera, DeviceKind.CAMERA).has_battery is False
+
+
+def test_hub_with_no_battery_info_is_mains_powered():
+    hub = device_to_status(FakeDevice("HUB1", "Hub"), DeviceKind.BASE_STATION)
+    assert hub.has_battery is False
+
+
+# --- waiting for camera status after sign-in -------------------------------------
+
+
+class FakeClock:
+    """A pretend clock: ``sleep`` moves time forward instantly.
+
+    ``on_sleep`` lets a test make something happen "while we wait",
+    such as a camera's status message arriving.
+    """
+
+    def __init__(self, on_sleep=None):
+        self.now = 0.0
+        self.sleeps = 0
+        self.on_sleep = on_sleep
+
+    def clock(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+        self.sleeps += 1
+        if self.on_sleep:
+            self.on_sleep(self.sleeps)
+
+
+def test_waits_until_late_camera_status_arrives(config):
+    camera = FakeDevice("CAM1", "es1")  # No status yet, as right after sign-in.
+
+    def status_arrives(sleeps):
+        if sleeps == 3:
+            camera._values.update(CAMERA_ATTRS)
+
+    fake = FakeClock(on_sleep=status_arrives)
+    module = make_fake_pyaarlo(cameras=[camera])
+    with ArloStatusSource(config, pyaarlo_module=module, sleep=fake.sleep,
+                          clock=fake.clock) as source:
+        (status,) = source.fetch()
+    assert fake.sleeps == 3  # Stopped waiting as soon as the status arrived.
+    assert status.battery_percent == 64
+    assert status.online is True
+
+
+def test_gives_up_waiting_after_timeout(config):
+    fake = FakeClock()
+    module = make_fake_pyaarlo(cameras=[FakeDevice("CAM1", "es1")])
+    with ArloStatusSource(config, pyaarlo_module=module, status_timeout=5,
+                          sleep=fake.sleep, clock=fake.clock) as source:
+        (status,) = source.fetch()
+    assert fake.now == pytest.approx(5.0)
+    assert status.online is None and status.battery_percent is None
+
+
+def test_no_wait_when_cameras_already_reported_or_only_a_hub(config):
+    fake = FakeClock()
+    module = make_fake_pyaarlo(
+        base_stations=[FakeDevice("HUB1", "Hub")],  # Hubs are not waited for.
+        cameras=[FakeDevice("CAM1", "Driveway", attributes=CAMERA_ATTRS)],
+    )
+    with ArloStatusSource(config, pyaarlo_module=module, sleep=fake.sleep, clock=fake.clock):
+        pass
+    assert fake.sleeps == 0

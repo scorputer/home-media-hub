@@ -24,6 +24,9 @@ FORBIDDEN_ATTRIBUTES = {
     "download_video", "download_thumbnail", "video_url", "image_url",
     "stream_video", "get_stream", "start_stream", "get_snapshot",
     "request_snapshot", "request_idle_snapshot", "get_video",
+    # The SmartHub's local-storage media library and RATLS (its tunnel for
+    # playing recordings off the USB key). pyaarlo only uses these if asked.
+    "build_media_library", "build_ratls", "ratls", "keep_ratls_open",
 }
 
 

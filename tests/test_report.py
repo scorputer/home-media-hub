@@ -78,3 +78,21 @@ def test_history_table_when_empty():
 def test_report_is_plain_ascii(thresholds):
     statuses = [make_status(online=False), make_status(battery_percent=None)]
     assert format_report(statuses, evaluate(statuses, thresholds)).isascii()
+
+
+def test_cameras_that_sent_nothing_do_not_produce_an_ok_report(thresholds):
+    # Replays a real first run: the hub reported, the cameras had not yet.
+    hub = make_status(
+        device_id="HUB1", name="Wamcams2", kind=DeviceKind.BASE_STATION,
+        has_battery=False, battery_percent=None, signal_bars=None, is_charging=None,
+    )
+    silent = [
+        make_status(device_id=f"C{i}", name=f"es{i}", battery_percent=None,
+                    signal_bars=None, online=None, is_charging=None)
+        for i in (1, 2)
+    ]
+    report = format_report([hub] + silent, evaluate([hub] + silent, thresholds))
+    assert report.startswith("Arlo health check: WARNING")
+    assert "mains" in report.splitlines()[4]          # The hub row.
+    assert "es1       camera        ?" in report      # Not "mains".
+    assert "[WARNING] es1: No status received from Arlo" in report

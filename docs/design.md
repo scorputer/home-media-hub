@@ -51,6 +51,7 @@ camera's latest thumbnail. We prevent both:
 | Start-up refreshes | A `PyArlo` subclass overrides `_refresh_camera_media` and `_refresh_camera_thumbnails` to do nothing. |
 | Settings | `library_days=0` and `save_media_to=""` as an extra safety net. |
 | Code review | `tests/test_no_media_access.py` scans `src/` and fails if any media attribute (e.g. `last_video`, `download_video`) is used. |
+| Hub media features | The SmartHub has its own local-storage media library and "RATLS" playback tunnel. pyaarlo only starts these when a program calls `build_media_library()` / `build_ratls()`; ours never does, and the guard test forbids both. |
 | Upgrades | `tests/test_pyaarlo_contract.py` checks the installed pyaarlo still works the way the overrides assume. pyaarlo is pinned to `<0.9`. |
 
 These overrides rely on two private pyaarlo details (the module-level
@@ -62,6 +63,16 @@ loudly in CI rather than quietly fetching media.
 seconds. While connected, pyaarlo still receives Arlo's live event messages
 (e.g. "motion started"), which can include links to new media. The checker
 never follows them.
+
+## Waiting for camera status
+
+Base stations such as the SmartHub send their cameras' status (battery,
+signal, online state) as a separate event a few seconds *after* sign-in.
+Reading immediately returns empty values. `ArloStatusSource` therefore waits
+after connecting, checking every 0.5 s, until every camera and doorbell has
+reported at least one status value, or 30 seconds pass. A device still silent
+after that is reported as "No status received from Arlo" (a warning), never
+as healthy.
 
 ## Data handling
 
@@ -79,6 +90,7 @@ secret (`url`, `image`, `video`, `token`, `auth`, ...) before printing.
 
 | Condition | Severity |
 |---|---|
+| Camera/doorbell that sent no status at all | Warning (other rules skipped) |
 | Device reported as unavailable | Critical (other rules skipped) |
 | Battery at or below `battery_critical` (default 15%), not charging | Critical |
 | Battery at or below `battery_warning` (default 30%), not charging | Warning |

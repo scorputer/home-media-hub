@@ -5,6 +5,8 @@ This module is pure logic: it takes :class:`DeviceStatus` objects and
 never talks to Arlo or the disk, which makes every rule easy to unit test.
 
 The rules, in plain English:
+    0. A camera or doorbell that sent no status at all gets a WARNING.
+       "No news" must never look like "good news".
     1. A device that Arlo reports as unavailable is CRITICAL.
     2. A battery device whose level is unknown gets a WARNING.
     3. A battery at or below ``battery_critical`` is CRITICAL, at or below
@@ -12,7 +14,7 @@ The rules, in plain English:
     4. Signal at or below ``signal_warning`` bars is a WARNING.
 """
 
-from home_media_hub.models import HealthIssue, Severity
+from home_media_hub.models import DeviceKind, HealthIssue, Severity
 
 
 def evaluate_device(status, thresholds):
@@ -22,6 +24,17 @@ def evaluate_device(status, thresholds):
     # A small helper so each rule below reads as one short line.
     def add(severity, message):
         issues.append(HealthIssue(status.device_id, status.name, severity, message))
+
+    # Rule 0: nothing reported. Hubs are excluded because a mains-powered,
+    # wired hub legitimately has no battery or signal values.
+    no_status = (
+        status.online is None
+        and status.battery_percent is None
+        and status.signal_bars is None
+    )
+    if no_status and status.kind is not DeviceKind.BASE_STATION:
+        add(Severity.WARNING, "No status received from Arlo")
+        return issues
 
     # Rule 1: offline. If the device is offline, other values are stale, so
     # we stop here rather than piling on misleading battery/signal issues.
