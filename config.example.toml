@@ -40,3 +40,18 @@ days_left_warning = 3
 [storage]
 # Where history (SQLite) and the Arlo session cache are kept.
 data_dir = "~/.home-media-hub"
+
+[clips]
+# Optional here: the repo can also be chosen in the GUI (Clips > Change).
+# Use SINGLE quotes for Windows paths so the backslashes are kept as they
+# are. See docs/clips-and-gui.md.
+# The clip repo: one flat folder that all clips are copied into.
+# repo = 'D:\Arlo clips'
+# Optional: the folder the GUI's import suggests and `hmh import-clips` reads,
+# such as the USB stick's Arlo folder. It is only read, never changed.
+# stick = '\\router\usb\Arlo'
+
+[web]
+# The browser GUI (hmh web). 127.0.0.1 means only this PC can open it.
+host = "127.0.0.1"
+port = 8080

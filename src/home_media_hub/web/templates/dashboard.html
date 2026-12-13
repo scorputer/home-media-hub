@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Cameras - Home media hub{% endblock %}
+{% block content %}
+<h1>Cameras <span class="badge {{ summary | lower }}">{{ summary }}</span></h1>
+
+{% if rows %}
+  <p class="muted">Last checked {{ last_checked }}. Readings come from scheduled
+    <code>hmh check</code> runs.</p>
+
+  <table>
+    <thead>
+      <tr>{% for header in headers %}<th>{{ header }}</th>{% endfor %}</tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+        <tr>{% for cell in row %}<td>{{ cell }}</td>{% endfor %}</tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+  <h2>Issues</h2>
+  {% if issues %}
+    <ul class="issues">
+      {% for issue in issues %}
+        <li class="{{ issue.severity.value }}">
+          <strong>{{ issue.severity.value | upper }}</strong>
+          {{ issue.device_name }}: {{ issue.message }}
+        </li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p>All devices healthy.</p>
+  {% endif %}
+{% else %}
+  <p>No readings yet. Run <code>hmh check</code> (or schedule it, see the setup
+    guide) and refresh this page.</p>
+{% endif %}
+{% endblock %}

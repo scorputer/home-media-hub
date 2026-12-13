@@ -115,3 +115,34 @@ def estimate_drain(readings, min_hours=DEFAULT_MIN_HOURS, min_readings=DEFAULT_M
         days_left=latest.battery_percent / rate,
         hours_of_data=hours,
     )
+
+
+# How far back to look in history when estimating drain.
+HISTORY_DAYS = 30
+
+
+def estimates_from_history(store, statuses, now, include_current=False):
+    """Return ``{device_id: DrainEstimate}`` for every battery device.
+
+    :param store: An open :class:`~home_media_hub.history.HistoryStore`
+        (or ``None`` when there is no history yet).
+    :param statuses: The current readings.
+    :param now: The current time (timezone-aware).
+    :param include_current: True when ``statuses`` were NOT saved to the
+        store, so they are added in memory and still count.
+    """
+    # Imported here to keep this module free of database code at import time.
+    from home_media_hub.history import Reading
+
+    estimates = {}
+    for status in statuses:
+        if not status.has_battery:
+            continue
+        readings = []
+        if store is not None:
+            # By serial number, so two cameras with the same name stay apart.
+            readings = store.readings(device_id=status.device_id, days=HISTORY_DAYS, now=now)
+        if include_current:
+            readings.append(Reading(now, status))
+        estimates[status.device_id] = estimate_drain(readings)
+    return estimates

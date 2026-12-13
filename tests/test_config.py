@@ -154,3 +154,67 @@ def test_days_left_warning_default_and_range():
     assert parse_config(raw, env={}).thresholds.days_left_warning == 0
     with pytest.raises(ConfigError, match="between 0 and 365"):
         parse_config({**MINIMAL, "thresholds": {"days_left_warning": 400}}, env={})
+
+
+# --- [clips] and [web] sections ---------------------------------------------
+
+def test_clips_and_web_default_to_unconfigured_and_localhost():
+    config = parse_config(MINIMAL, env={})
+    assert config.clips.configured is False
+    assert config.clips.stick is None and config.clips.repo is None
+    assert (config.web.host, config.web.port) == ("127.0.0.1", 8080)
+
+
+def test_clips_folders_are_read_as_paths(tmp_path):
+    raw = dict(MINIMAL, clips={"stick": str(tmp_path / "stick"),
+                               "repo": str(tmp_path / "clips")})
+    config = parse_config(raw, env={})
+    assert config.clips.configured is True
+    assert config.clips.stick == tmp_path / "stick"
+    assert config.clips.repo == tmp_path / "clips"
+
+
+def test_repo_alone_is_enough(tmp_path):
+    config = parse_config(dict(MINIMAL, clips={"repo": str(tmp_path / "clips")}), env={})
+    assert config.clips.configured is True
+    assert config.clips.stick is None
+
+
+def test_stick_without_repo_is_an_error():
+    with pytest.raises(ConfigError, match="'stick' needs a 'repo'"):
+        parse_config(dict(MINIMAL, clips={"stick": "stick"}), env={})
+
+
+@pytest.mark.parametrize("stick, repo", [
+    ("same", "same"),
+    ("stick", "stick/copies"),        # repo inside the stick folder
+    ("clips/stick", "clips"),         # stick folder inside the repo
+])
+def test_clips_folders_must_not_overlap(tmp_path, stick, repo):
+    clips = {"stick": str(tmp_path / stick), "repo": str(tmp_path / repo)}
+    with pytest.raises(ConfigError, match="separate folders"):
+        parse_config(dict(MINIMAL, clips=clips), env={})
+
+
+def test_similar_folder_names_are_not_mistaken_for_nesting(tmp_path):
+    # "clips2" starts with the text "clips" but is not inside it.
+    clips = {"stick": str(tmp_path / "clips"), "repo": str(tmp_path / "clips2")}
+    assert parse_config(dict(MINIMAL, clips=clips), env={}).clips.configured
+
+
+def test_web_settings_can_be_changed():
+    config = parse_config(dict(MINIMAL, web={"host": "0.0.0.0", "port": 9000}), env={})
+    assert (config.web.host, config.web.port) == ("0.0.0.0", 9000)
+
+
+@pytest.mark.parametrize("port", [0, 65536, "8080"])
+def test_web_port_must_be_a_valid_number(port):
+    with pytest.raises(ConfigError, match="'port'"):
+        parse_config(dict(MINIMAL, web={"port": port}), env={})
+
+
+@pytest.mark.parametrize("old_key", ["source", "destination"])
+def test_old_clip_key_names_get_a_helpful_message(old_key):
+    clips = {old_key: "somewhere", "stick": "a", "repo": "b"}
+    with pytest.raises(ConfigError, match="renamed: use 'stick' and 'repo'"):
+        parse_config(dict(MINIMAL, clips=clips), env={})

@@ -4,6 +4,41 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 uses [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - Unreleased
+
+### Added
+- `hmh import-clips [--from FOLDER]`: copies every MP4 clip from the
+  SmartHub's USB stick (`Arlo/000000/`, `000001/`, ..., or a network share
+  of it), or any other folder, into one flat folder, the clip repo, keeping
+  the original names. It reports how many are new before copying and
+  prints progress. The source folder is only read. Copies go through a
+  `.partial` file, clips already in the repo are skipped, and failures are
+  listed with exit code 3.
+- `hmh web [--open]`: a local browser GUI (Flask + Waitress) with a Cameras
+  page (latest readings, drain, issues) and a Clips page (repo folder and
+  clip count, and a search of the repo by camera, one or all, and a
+  date/time range).
+  **Import new clips** opens a dialog box asking for the folder (suggesting
+  the `stick` folder), scans it and reports how many videos are new, then
+  imports them in the background with a live progress bar.
+  **Change** next to the repo saves a new repo folder in `config.toml`
+  (only that line is changed; comments are kept). Both dialogs have a
+  **Browse…** button that opens the Windows folder window (only when
+  the page is opened on the hub PC itself). Camera and recording time are read from the
+  hub's file names (`<camera ID>_<counter>_<YYYYMMDD>_<HHMMSS>.mp4`).
+  Each result has a Play link: the clip plays in the page, with seeking,
+  and ← Older / Newer → buttons step through the search results.
+  Local-only by default, refuses cross-site form posts and sets security
+  headers.
+- New optional `[clips]` (repo, and optionally stick) and `[web]` (host, port)
+  config sections, with validation.
+- New guide: docs/clips-and-gui.md.
+
+### Changed
+- Cameras that share a name are shown with the end of their serial number,
+  e.g. `es2 (D3A59)`, in the `hmh check` report and the GUI. History keeps
+  the real Arlo names.
+
 ## [0.2.0] - Unreleased
 
 ### Added

@@ -72,21 +72,30 @@ def _format_table(headers, rows):
     return "\n".join([line(headers), divider] + [line(row) for row in rows])
 
 
+STATUS_HEADERS = ("Device", "Type", "Battery", "Signal", "Power", "Drain", "Days left",
+                  "Status")
+
+
+def status_cells(status, estimate=None):
+    """Return one device's table cells, matching :data:`STATUS_HEADERS`.
+
+    Shared by the text report and the browser GUI so both always agree.
+    """
+    return (
+        status.name, status.kind.value, _fmt_battery(status), _fmt_signal(status),
+        _fmt_power(status), _fmt_drain(status, estimate), _fmt_days_left(estimate),
+        _fmt_online(status),
+    )
+
+
 def format_status_table(statuses, estimates=None):
     """Return a table with one row per device.
 
     :param estimates: Optional mapping of device_id to DrainEstimate.
     """
     estimates = estimates or {}
-    headers = ("Device", "Type", "Battery", "Signal", "Power", "Drain", "Days left", "Status")
-    rows = []
-    for s in statuses:
-        estimate = estimates.get(s.device_id)
-        rows.append((
-            s.name, s.kind.value, _fmt_battery(s), _fmt_signal(s), _fmt_power(s),
-            _fmt_drain(s, estimate), _fmt_days_left(estimate), _fmt_online(s),
-        ))
-    return _format_table(headers, rows)
+    rows = [status_cells(s, estimates.get(s.device_id)) for s in statuses]
+    return _format_table(STATUS_HEADERS, rows)
 
 
 def format_issues(issues):

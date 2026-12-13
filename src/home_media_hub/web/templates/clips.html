@@ -1,0 +1,116 @@
+{% extends "base.html" %}
+{% block title %}Clips - Home media hub{% endblock %}
+{% block content %}
+<h1>Clips</h1>
+
+{# The two dialog boxes are opened by static/clips.js. #}
+{% include "clip_dialogs.html" %}
+
+{% if not clips.configured %}
+  <p>Choose the folder to keep your clips in (the <em>repo</em>). Clips you
+    import are copied there, and that is the folder you search.</p>
+  {% if can_change_repo %}
+    <button type="button" data-open="repo-dialog">Choose repo folder</button>
+  {% else %}
+    <p>Add <code>repo</code> to the <code>[clips]</code> section of your config
+      file, then restart <code>hmh web</code>.</p>
+  {% endif %}
+{% else %}
+  <table class="settings">
+    <tr>
+      <th>Repo</th>
+      <td><code>{{ clips.repo }}</code></td>
+      <td>{{ repo_count | thousands }} clip(s)</td>
+      <td class="actions">
+        {% if can_change_repo %}
+          <button type="button" class="small" data-open="repo-dialog">Change</button>
+        {% endif %}
+      </td>
+    </tr>
+  </table>
+
+  <p>
+    <button type="button" data-open="import-dialog">Import new clips</button>
+    <span class="muted">Choose a folder of clips (such as the USB stick's Arlo
+      folder) and copy the new ones into the repo. The folder is never changed.</span>
+  </p>
+  <noscript><p class="message error">Importing needs JavaScript turned on.</p></noscript>
+
+  <h2>Search the repo</h2>
+  {# A GET form: the search ends up in the URL, so it can be bookmarked. #}
+  <form method="get" action="{{ url_for('clips_page') }}" class="search">
+    <label>Camera
+      <select name="camera">
+        <option value="{{ all_cameras }}">All cameras</option>
+        {% for key, label in cameras %}
+          <option value="{{ key }}" {{ 'selected' if form.camera == key }}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>From
+      <input type="datetime-local" name="start" value="{{ form.start }}">
+    </label>
+    <label>To
+      <input type="datetime-local" name="end" value="{{ form.end }}">
+    </label>
+    <button type="submit">Search</button>
+    {% if searched %}<a href="{{ url_for('clips_page') }}">Clear</a>{% endif %}
+  </form>
+
+  {% for error in errors %}
+    <p class="message error">{{ error }} Showing all clips instead.</p>
+  {% endfor %}
+
+  {% if play_error %}<p class="message error">{{ play_error }}</p>{% endif %}
+
+  {% if playing %}
+    {# The browser's own player: no plug-ins and no scripts needed. #}
+    <section class="player" id="player">
+      <video src="{{ playing.video_url }}" controls autoplay preload="metadata"></video>
+      <div class="player-bar">
+        {# Like a timeline: older on the left, newer on the right. #}
+        <a class="button {{ 'disabled' if not playing.older_url }}"
+           href="{{ playing.older_url or '#player' }}">&larr; Older</a>
+        <div class="player-info">
+          <strong>{{ playing.camera }}</strong> {{ playing.recorded }}
+          <span class="muted">{{ playing.name }} ({{ playing.size }})</span>
+        </div>
+        <a class="button {{ 'disabled' if not playing.newer_url }}"
+           href="{{ playing.newer_url or '#player' }}">Newer &rarr;</a>
+      </div>
+    </section>
+  {% endif %}
+
+  {% if results %}
+    <p class="muted">
+      {{ total | thousands }} clip(s) found{% if total > results | length %}; showing the
+      newest {{ results | length | thousands }}{% endif %}. Newest first.
+    </p>
+    <table>
+      <thead>
+        <tr><th></th><th>Camera</th><th>Recorded</th><th>File</th><th>Size</th></tr>
+      </thead>
+      <tbody>
+        {% for clip in results %}
+          <tr {{ 'class=playing' if playing and playing.name == clip.name }}>
+            <td><a href="{{ clip.play_url }}" title="Play this clip">&#9654; Play</a></td>
+            <td>{{ clip.camera }}</td>
+            <td>{{ clip.recorded }}{% if not clip.time_from_name %} *{% endif %}</td>
+            <td>{{ clip.name }}</td>
+            <td>{{ clip.size }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% if results | rejectattr('time_from_name') | list %}
+      <p class="muted">* No time in the file name, so the file's modified time is shown.</p>
+    {% endif %}
+  {% elif repo_count %}
+    <p>No clips match this search.</p>
+  {% else %}
+    <p>The repo is empty. Press <strong>Import new clips</strong> to copy clips into
+      it from a folder, such as the USB stick's Arlo folder.</p>
+  {% endif %}
+{% endif %}
+<script src="{{ url_for('static', filename='clips.js') }}" defer></script>
+{% endblock %}

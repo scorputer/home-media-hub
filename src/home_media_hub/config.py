@@ -61,12 +61,47 @@ class Thresholds:
 
 
 @dataclass(frozen=True)
+class ClipSettings:
+    """Where Arlo video clips are copied from and to.
+
+    ``repo`` is the clip repository: one flat folder that all clips are
+    copied into, and that the GUI indexes and searches. It can also be set
+    from the GUI's "Change" button.
+
+    ``stick`` (optional) is the hub's ``Arlo`` folder on its USB stick,
+    wherever it can be reached (e.g. the router's USB share). It is the
+    folder ``hmh import-clips`` reads by default and the one the GUI's
+    import dialog suggests. It is only ever read, never changed.
+    """
+
+    stick: Path | None = None
+    repo: Path | None = None
+
+    @property
+    def configured(self):
+        """True when the repo folder is set (the stick folder is optional)."""
+        return self.repo is not None
+
+
+@dataclass(frozen=True)
+class WebSettings:
+    """Where the browser GUI (``hmh web``) listens."""
+
+    # 127.0.0.1 means "this PC only". See docs before changing it.
+    host: str = "127.0.0.1"
+    port: int = 8080
+
+
+@dataclass(frozen=True)
 class Config:
     """The complete, validated application configuration."""
 
     arlo: ArloSettings
     thresholds: Thresholds
     data_dir: Path
+    # ``default_factory`` gives each Config its own default settings object.
+    clips: ClipSettings = field(default_factory=ClipSettings)
+    web: WebSettings = field(default_factory=WebSettings)
 
     @property
     def history_path(self):
@@ -106,7 +141,55 @@ def parse_config(raw, env):
     thresholds = _parse_thresholds(_section(raw, "thresholds"))
     storage = _section(raw, "storage")
     data_dir = Path(_optional_str(storage, "data_dir") or DEFAULT_DATA_DIR).expanduser()
-    return Config(arlo=arlo, thresholds=thresholds, data_dir=data_dir)
+    return Config(
+        arlo=arlo,
+        thresholds=thresholds,
+        data_dir=data_dir,
+        clips=_parse_clips(_section(raw, "clips")),
+        web=_parse_web(_section(raw, "web")),
+    )
+
+
+def is_inside(inner, outer):
+    """True if folder ``inner`` is ``outer`` or somewhere beneath it.
+
+    Works on the text of the paths only (no disk or network access), so a
+    share that is temporarily offline doesn't stop the config loading.
+    """
+    inner = os.path.normcase(os.path.abspath(inner))
+    outer = os.path.normcase(os.path.abspath(outer))
+    return inner == outer or inner.startswith(outer.rstrip("\\/") + os.sep)
+
+
+def _parse_clips(section):
+    """Build :class:`ClipSettings`, checking the two folders make sense together."""
+    for old_key in ("source", "destination"):
+        if old_key in section:
+            # Renamed during 0.3.0 development; say so instead of ignoring it.
+            raise ConfigError(
+                f"[clips] '{old_key}' has been renamed: use 'stick' and 'repo'."
+            )
+    stick = _optional_str(section, "stick")
+    repo = _optional_str(section, "repo")
+    if repo is None:
+        if stick is not None:
+            raise ConfigError("[clips] 'stick' needs a 'repo' to copy clips into.")
+        return ClipSettings()
+    if stick is None:
+        return ClipSettings(repo=Path(repo))
+    # Copying a folder into itself (or the other way round) would import the
+    # same clips over and over, so refuse it up front.
+    if is_inside(repo, stick) or is_inside(stick, repo):
+        raise ConfigError("[clips] 'stick' and 'repo' must be separate folders.")
+    return ClipSettings(stick=Path(stick), repo=Path(repo))
+
+
+def _parse_web(section):
+    """Build :class:`WebSettings`."""
+    defaults = WebSettings()
+    host = _optional_str(section, "host") or defaults.host
+    port = _int_in_range(section, "port", defaults.port, 1, 65535)
+    return WebSettings(host=host, port=port)
 
 
 def _section(raw, name, required=False):
