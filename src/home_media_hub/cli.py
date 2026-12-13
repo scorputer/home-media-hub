@@ -10,6 +10,9 @@ Sub-commands
 ``hmh dump-status``
     Print each device's raw status fields (media links and secrets are
     removed). Useful for discovering fields we don't read yet.
+``hmh check-credentials``
+    Check the configured email and password for hidden characters
+    WITHOUT contacting Arlo (so it can't count as a failed sign-in).
 
 Exit codes (handy for Windows Task Scheduler or scripts)
 --------------------------------------------------------
@@ -22,7 +25,8 @@ import sys
 
 from home_media_hub import __version__
 from home_media_hub.arlo_adapter import ArloError, ArloStatusSource
-from home_media_hub.config import ConfigError, load_config
+from home_media_hub.config import ARLO_PASSWORD_ENV, ConfigError, load_config
+from home_media_hub.credentials import credential_problems
 from home_media_hub.health import evaluate, worst_severity
 from home_media_hub.history import HistoryStore
 from home_media_hub.models import Severity
@@ -61,6 +65,10 @@ def build_parser():
     )
 
     sub.add_parser("dump-status", help="Print raw device status fields as JSON.")
+    sub.add_parser(
+        "check-credentials",
+        help="Check the email and password for hidden characters (does not contact Arlo).",
+    )
     return parser
 
 
@@ -100,6 +108,29 @@ def _cmd_dump_status(config, source_factory, out):
     return EXIT_OK
 
 
+def _cmd_check_credentials(config, out):
+    """Report on the credentials without contacting Arlo.
+
+    The password itself is never printed: only whether it is set and how
+    many characters it has, so you can compare with what you expect.
+    """
+    arlo = config.arlo
+    print(f"Username: {arlo.username}", file=out)
+    if not arlo.password:
+        print(f"Password: NOT SET (set the {ARLO_PASSWORD_ENV} environment variable)", file=out)
+        return EXIT_ERROR
+    print(f"Password: set ({len(arlo.password)} characters)", file=out)
+    # Always check the password here, even if skip_password_check is set:
+    # this command exists precisely to show what the check finds.
+    problems = credential_problems(arlo.username, arlo.password)
+    if not problems:
+        print("No hidden or unusual characters found.", file=out)
+        return EXIT_OK
+    for problem in problems:
+        print(f"PROBLEM: {problem}", file=out)
+    return EXIT_ERROR
+
+
 def main(argv=None, source_factory=ArloStatusSource, out=None, err=None):
     """Run the CLI and return an exit code.
 
@@ -115,6 +146,8 @@ def main(argv=None, source_factory=ArloStatusSource, out=None, err=None):
             return _cmd_check(args, config, source_factory, out)
         if args.command == "history":
             return _cmd_history(args, config, out)
+        if args.command == "check-credentials":
+            return _cmd_check_credentials(config, out)
         return _cmd_dump_status(config, source_factory, out)
     except (ConfigError, ArloError) as exc:
         # Expected problems get a short, friendly message rather than a traceback.

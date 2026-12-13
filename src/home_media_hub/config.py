@@ -15,7 +15,7 @@ Beginner notes:
 
 import os
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 ARLO_PASSWORD_ENV = "HMH_ARLO_PASSWORD"
@@ -36,12 +36,16 @@ class ArloSettings:
     """Account and two-factor settings for Arlo."""
 
     username: str
-    password: str | None
+    # ``repr=False`` keeps secrets out of printed objects, logs and tracebacks.
+    password: str | None = field(default=None, repr=False)
     tfa_source: str = "console"
     tfa_type: str = "email"
     tfa_host: str | None = None
     tfa_username: str | None = None
-    tfa_password: str | None = None
+    tfa_password: str | None = field(default=None, repr=False)
+    # True turns off the hidden-character check on the password (see
+    # credentials.py) for the rare password that really contains one.
+    skip_password_check: bool = False
 
 
 @dataclass(frozen=True)
@@ -156,7 +160,16 @@ def _parse_arlo(section, env):
         tfa_host=tfa_host,
         tfa_username=tfa_username,
         tfa_password=env.get(TFA_PASSWORD_ENV) or None,
+        skip_password_check=_bool(section, "skip_password_check", False),
     )
+
+
+def _bool(section, key, default):
+    """Return a true/false setting (TOML ``true``/``false``, not text)."""
+    value = section.get(key, default)
+    if not isinstance(value, bool):
+        raise ConfigError(f"'{key}' must be true or false.")
+    return value
 
 
 def _int_in_range(section, key, default, low, high):

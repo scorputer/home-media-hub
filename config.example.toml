@@ -8,6 +8,12 @@
 # The email address you sign in to the Arlo app with.
 username = "you@example.com"
 # Password is read from the HMH_ARLO_PASSWORD environment variable.
+# In PowerShell, set it with SINGLE quotes:  $env:HMH_ARLO_PASSWORD = 'your-password'
+
+# Before signing in, hmh refuses passwords containing hidden characters
+# (e.g. a trailing space or non-breaking space from copy-and-paste).
+# Set this to true only if such a character really is part of your password.
+skip_password_check = false
 
 # How Arlo's two-factor sign-in code is collected:
 #   "console" - you type the code when prompted (good for the first run)

@@ -8,6 +8,7 @@ Nothing in the test suite talks to the real Arlo servers: the fakes below
 stand in for pyaarlo and its device objects.
 """
 
+import logging
 import types
 from pathlib import Path
 
@@ -42,11 +43,14 @@ class FakeDevice:
     get_stream = _media_used
 
 
-def make_fake_pyaarlo(base_stations=(), cameras=(), doorbells=(), connected=True, error=None):
+def make_fake_pyaarlo(base_stations=(), cameras=(), doorbells=(), connected=True, error=None,
+                      log_warnings=()):
     """Build a fake ``pyaarlo`` module.
 
     :param connected: Value of ``is_connected`` after construction.
     :param error: If given, constructing PyArlo raises this exception.
+    :param log_warnings: Messages to log on the "pyaarlo" logger during
+        construction, the way the real library reports sign-in errors.
     """
     module = types.SimpleNamespace()
 
@@ -57,6 +61,8 @@ def make_fake_pyaarlo(base_stations=(), cameras=(), doorbells=(), connected=True
         instances = []  # Lets tests inspect the clients that were created.
 
         def __init__(self, **kwargs):
+            for message in log_warnings:
+                logging.getLogger("pyaarlo").warning(message)
             if error is not None:
                 raise error
             self.kwargs = kwargs

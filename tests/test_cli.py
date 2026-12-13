@@ -139,3 +139,30 @@ def test_a_command_is_required(capsys):
     with pytest.raises(SystemExit) as exit_info:
         main([])
     assert exit_info.value.code == 2  # argparse's standard usage-error code.
+
+
+def test_check_credentials_ok_never_contacts_arlo_or_prints_password(config_file):
+    path, _ = config_file
+    source = FakeSource(error=AssertionError("Arlo must not be contacted"))
+    code, out, _ = run(["--config", str(path), "check-credentials"], source)
+    assert code == EXIT_OK
+    assert "Username: u@example.com" in out
+    assert "Password: set (6 characters)" in out
+    assert "No hidden or unusual characters found." in out
+    assert "secret" not in out
+
+
+def test_check_credentials_reports_hidden_characters(config_file, monkeypatch):
+    path, _ = config_file
+    monkeypatch.setenv("HMH_ARLO_PASSWORD", "secret​")
+    code, out, _ = run(["--config", str(path), "check-credentials"])
+    assert code == EXIT_ERROR
+    assert "PROBLEM: Password contains an invisible character: U+200B" in out
+
+
+def test_check_credentials_when_password_not_set(config_file, monkeypatch):
+    path, _ = config_file
+    monkeypatch.delenv("HMH_ARLO_PASSWORD")
+    code, out, _ = run(["--config", str(path), "check-credentials"])
+    assert code == EXIT_ERROR
+    assert "Password: NOT SET" in out

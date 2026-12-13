@@ -126,3 +126,23 @@ def test_shipped_example_config_is_valid():
     config = load_config(example, env={})
     assert config.arlo.username == "you@example.com"
     assert config.arlo.tfa_source == "console"
+
+
+def test_skip_password_check_defaults_to_false_and_can_be_enabled():
+    assert parse_config(MINIMAL, env={}).arlo.skip_password_check is False
+    raw = {"arlo": {"username": "u@example.com", "skip_password_check": True}}
+    assert parse_config(raw, env={}).arlo.skip_password_check is True
+
+
+def test_skip_password_check_must_be_true_or_false():
+    raw = {"arlo": {"username": "u@example.com", "skip_password_check": "yes"}}
+    with pytest.raises(ConfigError, match="must be true or false"):
+        parse_config(raw, env={})
+
+
+def test_passwords_are_hidden_when_settings_are_printed():
+    env = {ARLO_PASSWORD_ENV: "arlo-pw-123", TFA_PASSWORD_ENV: "mail-pw-456"}
+    text = repr(parse_config(MINIMAL, env=env))
+    assert "arlo-pw-123" not in text
+    assert "mail-pw-456" not in text
+    assert "user@example.com" in text  # Non-secret settings still show.

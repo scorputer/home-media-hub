@@ -24,10 +24,35 @@ fixing one file, and the rest of the project can be tested with fakes.
 """
 
 import importlib
+import logging
+from contextlib import contextmanager
 from pathlib import Path
 
 from home_media_hub.config import ARLO_PASSWORD_ENV, ConfigError
+from home_media_hub.credentials import credential_problems
 from home_media_hub.models import DeviceKind, DeviceStatus
+
+# pyaarlo reports problems through Python's standard ``logging`` module
+# under this logger name. We capture those messages during sign-in (see
+# ``_capture_pyaarlo_log``) so we can explain failures in plain English.
+_PYAARLO_LOGGER = "pyaarlo"
+
+# Arlo's error code for a rejected email/password combination.
+_ARLO_BAD_CREDENTIALS_CODE = "9015"
+
+WRONG_CREDENTIALS_MESSAGE = (
+    "Arlo rejected the sign-in (Arlo error 9015, \"Password not correct\").\n"
+    "Arlo gives this error for a wrong email address as well as a wrong password.\n"
+    "  - Check that 'username' in your config is the exact email you use on arlo.com.\n"
+    "  - Run 'hmh check-credentials' to look for hidden characters in the password.\n"
+    "  - In PowerShell, set the password inside SINGLE quotes:\n"
+    "      $env:HMH_ARLO_PASSWORD = 'your-password'\n"
+    "pyaarlo retries a rejected sign-in up to 3 times per run, and repeated failures\n"
+    "can lock your Arlo account for a while, so fix the cause before trying again."
+)
+
+# Longest pyaarlo message we will quote back to the user.
+_MAX_QUOTED_LOG = 300
 
 # Raw-attribute names that might point at recordings, images or secrets.
 # ``raw_attributes()`` drops any key containing one of these words so the
@@ -97,6 +122,51 @@ class _NullMediaLibrary:
 
     def vdebug(self, msg):
         """Swallow verbose debug messages."""
+
+
+class _ListHandler(logging.Handler):
+    """A logging handler that simply keeps each message in a list."""
+
+    def __init__(self):
+        super().__init__(level=logging.WARNING)
+        self.messages = []
+
+    def emit(self, record):
+        self.messages.append(record.getMessage())
+
+
+@contextmanager
+def _capture_pyaarlo_log():
+    """Collect pyaarlo's warnings/errors instead of printing them raw.
+
+    Without this, lines such as ``error in new response={...}`` appear in
+    the middle of our output. Inside the ``with`` block they are collected
+    in a list; afterwards the logger is put back exactly as it was.
+    """
+    logger = logging.getLogger(_PYAARLO_LOGGER)
+    handler = _ListHandler()
+    old_propagate = logger.propagate
+    logger.addHandler(handler)
+    logger.propagate = False  # Don't also pass messages up to the root logger.
+    try:
+        yield handler.messages
+    finally:
+        logger.removeHandler(handler)
+        logger.propagate = old_propagate
+
+
+def explain_sign_in_failure(log_messages):
+    """Turn pyaarlo's captured log messages into a helpful error message."""
+    for message in log_messages:
+        if _ARLO_BAD_CREDENTIALS_CODE in message or "password not correct" in message.lower():
+            return WRONG_CREDENTIALS_MESSAGE
+    text = "Arlo sign-in failed. Check your username, password and two-factor settings."
+    if log_messages:
+        last = log_messages[-1]
+        if len(last) > _MAX_QUOTED_LOG:
+            last = last[:_MAX_QUOTED_LOG] + "..."
+        text += f"\nLast message from pyaarlo: {last}"
+    return text
 
 
 def _make_status_only_class(base_class):
@@ -228,6 +298,21 @@ class ArloStatusSource:
         arlo = self._config.arlo
         if not arlo.password:
             raise ConfigError(f"Set the {ARLO_PASSWORD_ENV} environment variable.")
+        # Check for hidden characters BEFORE contacting Arlo, because every
+        # rejected sign-in counts towards Arlo's account lock-out.
+        problems = credential_problems(
+            arlo.username, arlo.password, check_password=not arlo.skip_password_check,
+        )
+        if problems:
+            details = "\n".join(f"  - {problem}" for problem in problems)
+            raise ConfigError(
+                "Sign-in was NOT attempted because the credentials look wrong:\n"
+                f"{details}\n"
+                "Retype the password by hand inside single quotes, e.g.\n"
+                f"  $env:{ARLO_PASSWORD_ENV} = 'your-password'\n"
+                "If a password character really is one of these, set "
+                "skip_password_check = true in the [arlo] section of your config."
+            )
         state_dir = Path(self._config.arlo_state_dir)
         state_dir.mkdir(parents=True, exist_ok=True)
         kwargs = {
@@ -271,7 +356,8 @@ class ArloStatusSource:
         original_library = module.ArloMediaLibrary
         module.ArloMediaLibrary = _NullMediaLibrary
         try:
-            client = client_class(**kwargs)
+            with _capture_pyaarlo_log() as log_messages:
+                client = client_class(**kwargs)
         except Exception as exc:  # pyaarlo raises a variety of exception types.
             raise ArloConnectionError(f"Could not connect to Arlo: {exc}") from exc
         finally:
@@ -279,7 +365,7 @@ class ArloStatusSource:
 
         if not getattr(client, "is_connected", False):
             client.stop(logout=False)
-            raise ArloConnectionError("Arlo sign-in failed. Check username, password and 2FA.")
+            raise ArloConnectionError(explain_sign_in_failure(log_messages))
         self._arlo = client
 
     def close(self):

@@ -1,14 +1,18 @@
 """Tests for the Arlo adapter, using a fake pyaarlo module (no network)."""
 
+import logging
+
 import pytest
 
 from conftest import FakeDevice, make_fake_pyaarlo
 from home_media_hub.arlo_adapter import (
+    WRONG_CREDENTIALS_MESSAGE,
     ArloCompatibilityError,
     ArloConnectionError,
     ArloStatusSource,
     _NullMediaLibrary,
     device_to_status,
+    explain_sign_in_failure,
 )
 from home_media_hub.config import ArloSettings, ConfigError
 from home_media_hub.models import DeviceKind
@@ -230,3 +234,84 @@ def test_null_media_library_always_returns_nothing():
     assert library.count == 0
     assert library.debug("x") is None
     assert library.vdebug("x") is None
+
+
+# --- credential pre-check ------------------------------------------------------
+
+
+def _with_arlo(config, **arlo_fields):
+    """Return a copy of ``config`` with different Arlo settings."""
+    fields = dict(username="user@example.com", password="secret")
+    fields.update(arlo_fields)
+    return type(config)(
+        arlo=ArloSettings(**fields), thresholds=config.thresholds, data_dir=config.data_dir,
+    )
+
+
+def test_hidden_password_characters_stop_sign_in_before_contacting_arlo(config):
+    module = make_fake_pyaarlo()
+    bad = _with_arlo(config, password="secret ")
+    with pytest.raises(ConfigError) as info:
+        ArloStatusSource(bad, pyaarlo_module=module).connect()
+    message = str(info.value)
+    assert "NOT attempted" in message
+    assert "U+00A0 NO-BREAK SPACE" in message
+    assert "skip_password_check" in message
+    assert "secret" not in message  # Never echo the password.
+    assert module.PyArlo.instances == []  # Arlo was never contacted.
+
+
+def test_skip_password_check_allows_sign_in(config):
+    module = make_fake_pyaarlo()
+    allowed = _with_arlo(config, password="secret ", skip_password_check=True)
+    with ArloStatusSource(allowed, pyaarlo_module=module):
+        pass
+    assert module.PyArlo.instances[-1].kwargs["password"] == "secret "
+
+
+# --- explaining sign-in failures -----------------------------------------------
+
+ARLO_9015 = ("error in new response={'meta': {'code': 400, 'error': 9015, "
+             "'message': 'Password not correct'}}")
+
+
+def test_rejected_password_gets_a_clear_explanation(config):
+    module = make_fake_pyaarlo(connected=False, log_warnings=[ARLO_9015, ARLO_9015])
+    with pytest.raises(ArloConnectionError) as info:
+        ArloStatusSource(config, pyaarlo_module=module).connect()
+    assert str(info.value) == WRONG_CREDENTIALS_MESSAGE
+
+
+def test_pyaarlo_log_lines_are_captured_not_printed(config, capsys):
+    module = make_fake_pyaarlo(connected=False, log_warnings=[ARLO_9015])
+    with pytest.raises(ArloConnectionError):
+        ArloStatusSource(config, pyaarlo_module=module).connect()
+    captured = capsys.readouterr()
+    assert "error in new response" not in captured.err
+    assert "error in new response" not in captured.out
+
+
+def test_pyaarlo_logger_is_restored_after_sign_in(config):
+    logger = logging.getLogger("pyaarlo")
+    handlers_before, propagate_before = list(logger.handlers), logger.propagate
+    module = make_fake_pyaarlo(connected=False, log_warnings=[ARLO_9015])
+    with pytest.raises(ArloConnectionError):
+        ArloStatusSource(config, pyaarlo_module=module).connect()
+    assert logger.handlers == handlers_before
+    assert logger.propagate == propagate_before
+
+
+@pytest.mark.parametrize("messages, expected", [
+    ([], "Arlo sign-in failed. Check your username, password and two-factor settings."),
+    (["login failed: 503"],
+     "Arlo sign-in failed. Check your username, password and two-factor settings.\n"
+     "Last message from pyaarlo: login failed: 503"),
+    (["something else", "PASSWORD NOT CORRECT"], WRONG_CREDENTIALS_MESSAGE),
+])
+def test_explain_sign_in_failure(messages, expected):
+    assert explain_sign_in_failure(messages) == expected
+
+
+def test_explain_sign_in_failure_truncates_long_messages():
+    text = explain_sign_in_failure(["x" * 1000])
+    assert text.endswith("x" * 300 + "...")
