@@ -93,11 +93,12 @@ checks with Windows Task Scheduler, is in [docs/arlo-setup.md](docs/arlo-setup.m
 
 ### Clips and the GUI
 
-Add a `[clips]` section to your config with the stick's `Arlo` folder and
-the clip repo folder, then:
+Start the GUI, choose a repo folder on the Clips page, and press
+**Import new clips** to pick the folder to copy from. Or from the command
+line:
 
 ```powershell
-hmh import-clips      # copy new clips into the repo
+hmh import-clips --from 'E:\Arlo'   # copy new clips into the repo
 hmh web --open        # open the GUI at http://127.0.0.1:8080/, search and play
 ```
 
@@ -112,7 +113,7 @@ Setup details are in [docs/clips-and-gui.md](docs/clips-and-gui.md).
 | `hmh history [--device NAME] [--days N]` | Show stored readings (default: last 7 days). |
 | `hmh dump-status` | Print raw status fields as JSON (media links and secrets removed). |
 | `hmh check-credentials` | Check the email and password for hidden characters, without contacting Arlo. |
-| `hmh import-clips` | Copy new clips from the stick's numbered folders into the flat clip repo. Never changes the stick. |
+| `hmh import-clips [--from FOLDER]` | Copy new clips from FOLDER (default: the `stick` folder) and its sub-folders into the flat clip repo. Never changes FOLDER. |
 | `hmh web [--open]` | Start the browser GUI (Ctrl+C to stop); `--open` also opens your browser. |
 
 `hmh check` exit codes: `0` healthy, `1` warnings, `2` critical, `3` error.
@@ -139,7 +140,8 @@ src/home_media_hub/
     drain.py          Battery drain estimates from history
     report.py         Plain-text report formatting
     clips.py          Copies clips to the repo and searches them (no Arlo code)
-    web/              The browser GUI (Flask app, templates, CSS)
+    config_file.py    Changes one setting in config.toml, keeping comments
+    web/              The browser GUI (Flask app, import job, templates, CSS, JS)
     cli.py            The `hmh` command
 tests/                Unit tests (run in GitHub Actions)
 docs/                 Design notes and setup guides

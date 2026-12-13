@@ -145,6 +145,38 @@ one flat folder: the repo.
   (`<camera ID>_<counter>_<YYYYMMDD>_<HHMMSS>.mp4`) already hold the camera
   and the recording time.
 
+## Importing from the GUI
+
+The import dialog works in two steps so you see what will happen first:
+
+1. **Scan** (`POST /clips/import/scan`): `clips.scan_folder` lists the
+   videos under the folder and checks which are already in the repo. It
+   copies nothing.
+2. **Start** (`POST /clips/import/start`): the folder is scanned again on
+   the server (the browser's numbers are never trusted) and
+   `web.import_job.ImportJob` copies the new clips on a background thread.
+   The dialog polls `GET /clips/import/status` twice a second for
+   `done`/`total`/`current` and draws the progress bar.
+
+Only one import runs at a time; a second start gets "409 Conflict". The
+folder must exist and must not overlap the repo, so a repo can never be
+imported into itself.
+
+The dialog needs a little JavaScript (`web/static/clips.js`). It is loaded
+from the app itself, so the strict `default-src 'self'` Content Security
+Policy still blocks any inline or outside script.
+
+## Changing the repo from the GUI
+
+`POST /clips/repo` checks the folder (full path, outside the stick
+folder), creates it, and saves it with `config_file.save_setting`. That
+edits only the `repo =` line in `config.toml` (adding it, or the
+`[clips]` section, if missing), so the user's comments survive. The
+edited file is validated with `load_config` and written to a temporary
+file that replaces the original in one step, so a bad edit or a crash
+can't break the config. The running app switches to the new repo
+immediately. It is refused while an import is running.
+
 ## Clip index and search
 
 `clips.index_clips` lists the repo folder (top level only) and reads each
