@@ -75,9 +75,11 @@ Collected clips are laid out as `destination\<camera>\<YYYY-MM-DD>\<file>`:
 - **Two cameras with the same name** (for example two called `es2`) get the
   end of their serial number added: `es2 (D3A59)` and `es2 (D00D9)`. The
   dashboard uses the same names.
-- **Day:** the date the file was last modified, which is when the hub
-  finished recording it. The copy keeps that time. (If a clip's path ever
-  contains a folder named like `20261212`, that date is used instead.)
+- **Day:** the recording date in the file name. The hub names clips like
+  `AB63367JD3A59_00000a1a_20261031_203141.mp4`: camera ID, a counter, then
+  the date (`20261031`) and time (`20:31:41`). If a file name has no date,
+  a folder named like `20261212` is used, and failing that the date the
+  file was last modified. Copies keep the original modified time.
 
 ### How copying is kept safe
 

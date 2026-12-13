@@ -20,8 +20,9 @@ Safety rules this module follows
 How clips are sorted
 --------------------
 The SmartHub writes clips into numbered folders, ``Arlo/000000``,
-``Arlo/000001`` and so on, with the camera's ID (its serial number) in
-each file name. They are collected as:
+``Arlo/000001`` and so on. Each file name holds the camera's ID (its
+serial number), a counter and the recording date and time, e.g.
+``AB63367JD3A59_00000a1a_20261031_203141.mp4``. They are collected as:
 
 ``<destination>/<camera>/<YYYY-MM-DD>/<file>.mp4``
 
@@ -29,9 +30,14 @@ each file name. They are collected as:
   serial number, the clip goes under that camera's name. Cameras that
   share a name get the end of their serial added, e.g. ``es2 (D3A59)``.
   Anything unrecognised goes to ``unknown-camera``: never silently dropped.
-* Date: from a ``YYYYMMDD`` folder name if there is one, otherwise from
-  the file's last-modified time. (The hub's six-digit numbered folders are
-  not dates, so on a real stick the file time is what's used.)
+* Date, first match wins:
+
+  1. a ``YYYYMMDD_HHMMSS`` recording time in the file name (the hub's
+     own naming, so this is what a real stick uses);
+  2. a ``YYYYMMDD`` folder name;
+  3. the file's last-modified time.
+
+  The hub's six-digit numbered folders are never taken for dates.
 """
 
 import re
@@ -50,6 +56,10 @@ PARTIAL_SUFFIX = ".partial"
 _INVALID_NAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 # A folder named like 20261212.
 _DATE_FOLDER = re.compile(r"^(\d{4})(\d{2})(\d{2})$")
+# A recording time inside a file name, like "..._20261031_203141.mp4".
+# Only the date part is captured; the (?<!\d) and (?!\d) make sure the
+# digits are not part of a longer number such as the clip counter.
+_DATE_IN_NAME = re.compile(r"(?<!\d)(\d{4})(\d{2})(\d{2})_\d{6}(?!\d)")
 
 
 class ClipError(Exception):
@@ -109,15 +119,29 @@ def _camera_for(parts, folders):
     return UNKNOWN_CAMERA
 
 
+def _date_from(match):
+    """Turn a (year, month, day) regex match into a date, or None if invalid."""
+    if match is None:
+        return None
+    try:
+        return date(*(int(group) for group in match.groups()))
+    except ValueError:
+        return None  # e.g. "20261399" is not a real date.
+
+
 def _day_for(folder_parts, path):
-    """Return the recording date from a YYYYMMDD folder, else the file time."""
+    """Return the recording date of the clip at ``path``.
+
+    Tries the file name's recording time, then a YYYYMMDD folder, then the
+    file's modified time (see "How clips are sorted" above).
+    """
+    from_name = _date_from(_DATE_IN_NAME.search(path.stem))
+    if from_name:
+        return from_name
     for part in folder_parts:
-        match = _DATE_FOLDER.match(part)
-        if match:
-            try:
-                return date(*(int(group) for group in match.groups()))
-            except ValueError:
-                continue  # e.g. "20261399" is not a real date; keep looking.
+        from_folder = _date_from(_DATE_FOLDER.match(part))
+        if from_folder:
+            return from_folder
     return datetime.fromtimestamp(path.stat().st_mtime).date()
 
 

@@ -236,3 +236,35 @@ def test_camera_id_in_lower_case_is_still_recognised(stick, dest):
     make_clip(stick, "Arlo/000002/ab63367jd3a59_0004.mp4")
     (plan,) = plan_import(stick, dest, DEVICES)
     assert plan.camera == "es2 (D3A59)"
+
+
+# --- dates from the hub's own file names ---------------------------------------
+
+REAL_NAME = "AB63367JD3A59_00000a1a_20261031_203141.mp4"
+
+
+def test_real_file_name_gives_camera_and_recording_date(stick, dest):
+    # The file's modified time is a different day: the name must win.
+    make_clip(stick, f"Arlo/000000/{REAL_NAME}",
+              mtime=datetime(2026, 12, 12, 9, 0).timestamp())
+    (plan,) = plan_import(stick, dest, DEVICES)
+    assert plan.camera == "es2 (D3A59)"
+    assert plan.day == date(2026, 10, 31)
+    assert plan.target == dest / "es2 (D3A59)" / "2026-10-31" / REAL_NAME
+
+
+def test_file_name_date_beats_a_date_folder(stick, dest):
+    make_clip(stick, f"20261212/{REAL_NAME}")
+    (plan,) = plan_import(stick, dest, DEVICES)
+    assert plan.day == date(2026, 10, 31)
+
+
+@pytest.mark.parametrize("name", [
+    "AB63367JD3A59_00000a1a_20261399_203141.mp4",   # not a real date
+    "AB63367JD3A59_00000a1a_20261031.mp4",          # date without a time
+    "AB63367JD3A59_120261031_203141.mp4",           # digits run into the counter
+])
+def test_file_names_without_a_usable_date_fall_back_to_file_time(stick, dest, name):
+    make_clip(stick, f"Arlo/000000/{name}", mtime=datetime(2026, 12, 1, 12, 0).timestamp())
+    (plan,) = plan_import(stick, dest, DEVICES)
+    assert plan.day == date(2026, 12, 1)

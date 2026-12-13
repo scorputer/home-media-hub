@@ -11,8 +11,9 @@ uses [Semantic Versioning](https://semver.org/).
   network share of it) into a destination folder, sorted by camera and day.
   The source is only read. Copies go through a `.partial` file, clips
   already collected are skipped, and failures are listed with exit code 3.
-  Works with the SmartHub's layout (`Arlo/000000/`, `000001/`, ... with the
-  camera ID in each file name).
+  Works with the SmartHub's layout (`Arlo/000000/`, `000001/`, ...), taking
+  the camera and recording date from each clip's file name
+  (`<camera ID>_<counter>_<YYYYMMDD>_<HHMMSS>.mp4`).
 - `hmh web [--open]`: a local browser GUI (Flask + Waitress) with a Cameras
   page (latest readings, drain, issues) and a Clips page (folders, clip
   count, recently collected clips, Import button). Local-only by default,
