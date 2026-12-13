@@ -22,7 +22,9 @@ uses [Semantic Versioning](https://semver.org/).
   the `stick` folder), scans it and reports how many videos are new, then
   imports them in the background with a live progress bar.
   **Change** next to the repo saves a new repo folder in `config.toml`
-  (only that line is changed; comments are kept). Camera and recording time are read from the
+  (only that line is changed; comments are kept). Both dialogs have a
+  **Browse…** button that opens the Windows folder window (only when
+  the page is opened on the hub PC itself). Camera and recording time are read from the
   hub's file names (`<camera ID>_<counter>_<YYYYMMDD>_<HHMMSS>.mp4`).
   Each result has a Play link: the clip plays in the page, with seeking,
   and ← Older / Newer → buttons step through the search results.

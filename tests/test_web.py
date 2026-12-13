@@ -575,3 +575,81 @@ def test_big_counts_have_thousands_separators(config, tmp_path):
     page = client_for(with_clips(config, None, repo)).get("/clips").get_data(as_text=True)
     assert "1,001 clip(s)</td>" in page
     assert "1,001 clip(s) found" in page
+
+
+# --- Browse buttons --------------------------------------------------------------
+
+
+def test_both_dialogs_have_a_browse_button(config, tmp_path):
+    page = client_for(with_clips(config, None, tmp_path / "repo"),
+                      config_path=tmp_path / "config.toml").get("/clips").get_data(as_text=True)
+    assert 'data-browse="import-folder"' in page
+    assert 'data-browse="repo-folder"' in page
+
+
+def test_browse_returns_the_chosen_folder(config, tmp_path):
+    asked = {}
+
+    def fake_picker(initial, title):
+        asked.update(initial=initial, title=title)
+        return r"D:\Arlo clips"
+
+    client = client_for(with_clips(config, None, tmp_path / "repo"), folder_picker=fake_picker)
+    reply = client.post("/folders/browse", json={"initial": ' "C:\\old" ', "purpose": "repo"})
+    assert reply.status_code == 200
+    assert reply.get_json() == {"folder": r"D:\Arlo clips"}
+    assert asked == {"initial": "C:\\old", "title": "Choose the folder to keep clips in"}
+
+
+def test_browse_cancelled_returns_null(config, tmp_path):
+    client = client_for(with_clips(config, None, tmp_path / "repo"),
+                        folder_picker=lambda initial, title: None)
+    reply = client.post("/folders/browse", json={"purpose": "import"})
+    assert reply.get_json() == {"folder": None}
+
+
+def test_browse_only_answers_this_pc(config, tmp_path):
+    opened = []
+    client = client_for(with_clips(config, None, tmp_path / "repo"),
+                        folder_picker=lambda initial, title: opened.append(1))
+    reply = client.post("/folders/browse", json={},
+                        environ_base={"REMOTE_ADDR": "192.168.1.50"})
+    assert reply.status_code == 403
+    assert opened == []  # No window popped up on the PC.
+
+
+def test_browse_without_a_desktop_explains(config, tmp_path):
+    from home_media_hub.web.folder_picker import PickerUnavailable
+
+    def no_desktop(initial, title):
+        raise PickerUnavailable("No desktop to show a folder window on.")
+
+    client = client_for(with_clips(config, None, tmp_path / "repo"), folder_picker=no_desktop)
+    reply = client.post("/folders/browse", json={})
+    assert reply.status_code == 501
+    assert "No desktop" in reply.get_json()["error"]
+
+
+def test_only_one_folder_window_at_a_time(config, tmp_path):
+    replies = []
+    client = None
+
+    def picker_that_tries_again(initial, title):
+        # While this window is "open", a second Browse click arrives.
+        replies.append(client.post("/folders/browse", json={}))
+        return "C:\\first"
+
+    client = client_for(with_clips(config, None, tmp_path / "repo"),
+                        folder_picker=picker_that_tries_again)
+    first = client.post("/folders/browse", json={})
+    assert first.get_json() == {"folder": "C:\\first"}
+    assert replies[0].status_code == 409
+    assert "already open" in replies[0].get_json()["error"]
+
+
+def test_browse_from_another_site_is_refused(config, tmp_path):
+    client = client_for(with_clips(config, None, tmp_path / "repo"),
+                        folder_picker=lambda initial, title: "C:\\x")
+    reply = client.post("/folders/browse", json={},
+                        headers={"Origin": "https://evil.example"})
+    assert reply.status_code == 403

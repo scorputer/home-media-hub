@@ -43,7 +43,9 @@ Open the folder in File Explorer first and check you can play a clip.
 The *repo* is the folder your clips are copied into and searched in. The
 easiest way to set it is in the GUI: run `hmh web --open`, open **Clips**,
 and press **Choose repo folder** (or **Change**, next to the current repo).
-Type or paste a full path such as `D:\Arlo clips` and press **Save**:
+Type or paste a full path such as `D:\Arlo clips`, or press **Browse…**
+to pick the folder in the usual Windows folder window, then press
+**Save**:
 
 - the folder is created if it doesn't exist;
 - it is saved in your config file, changing only the `repo =` line, so
@@ -79,7 +81,8 @@ The stick folder needs a repo, and neither may be inside the other.
    from, already filled in with your `stick` folder if you set one.
    Change it to any folder the clips are in, for example where you moved
    them. Pasting a path copied with File Explorer's *Copy as path* works:
-   the quotes are removed for you.
+   the quotes are removed for you. Or press **Browse…** to pick the
+   folder in a Windows folder window.
 2. Press **Scan folder** (or Enter). The folder and all its sub-folders are
    searched, and the dialog reports what it found, for example
    *Found 2,813 videos: 2,812 new, 1 already in the repo.* Nothing is
@@ -198,11 +201,20 @@ By default the page is only reachable from the PC itself. Setting
 network. The GUI has **no sign-in**, so only do that on a network you
 trust, and never forward the port on your router.
 
+### The Browse… button
+
+A web page can't see your folders, so **Browse…** asks the hub to open
+the Windows folder window on the PC that runs `hmh web`. It can open
+behind the browser: if nothing seems to happen, look on the taskbar.
+The button only works when the page is opened on that PC itself; from
+another device it says so, and you type the path instead.
+
 ### Security measures
 
 - Pages are only served to the address you configure (local-only by default).
-- The Import and Change buttons only work from the GUI's own pages: a
-  request coming from another website is refused.
+- The Import, Change and Browse buttons only work from the GUI's own
+  pages: a request coming from another website is refused.
+- Browse only opens a folder window for requests from the PC itself.
 - The page's only script is loaded from the GUI itself; scripts written into
   pages, or from anywhere else, are blocked by the browser.
 - Pages can't be shown inside other websites, and load nothing from the

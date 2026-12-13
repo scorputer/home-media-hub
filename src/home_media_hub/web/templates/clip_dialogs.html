@@ -10,9 +10,14 @@
   {# Step 1: choose a folder and scan it. #}
   <div data-step="choose">
     <label for="import-folder">Folder to import from</label>
-    <input id="import-folder" type="text" spellcheck="false"
-           value="{{ clips.stick or '' }}"
-           placeholder="e.g. \\router\usb\Arlo or E:\Arlo">
+    <div class="folder-row">
+      <input id="import-folder" type="text" spellcheck="false"
+             value="{{ clips.stick or '' }}"
+             placeholder="e.g. \\router\usb\Arlo or E:\Arlo">
+      <button type="button" class="secondary" data-browse="import-folder"
+              data-purpose="import" data-browse-url="{{ url_for('browse_for_folder') }}"
+              data-message="scan-message">Browse&hellip;</button>
+    </div>
     <p class="muted">The USB stick's <code>Arlo</code> folder, or any folder the
       clips were moved to. Sub-folders are searched too. Nothing in it is changed.</p>
     <p class="dialog-message" data-role="scan-message" role="status"></p>
@@ -40,8 +45,13 @@
 <dialog id="repo-dialog" class="dialog" data-save-url="{{ url_for('change_repo') }}">
   <h2>Repo folder</h2>
   <label for="repo-folder">Folder to keep clips in</label>
-  <input id="repo-folder" type="text" spellcheck="false"
-         value="{{ clips.repo or '' }}" placeholder="e.g. D:\Arlo clips">
+  <div class="folder-row">
+    <input id="repo-folder" type="text" spellcheck="false"
+           value="{{ clips.repo or '' }}" placeholder="e.g. D:\Arlo clips">
+    <button type="button" class="secondary" data-browse="repo-folder"
+            data-purpose="repo" data-browse-url="{{ url_for('browse_for_folder') }}"
+            data-message="repo-message">Browse&hellip;</button>
+  </div>
   <p class="muted">Created if it doesn't exist. Saved in your config file.
     Clips already in the current repo are not moved: the app simply uses the
     new folder from now on.</p>

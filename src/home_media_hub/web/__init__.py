@@ -38,6 +38,7 @@ malicious page in your browser can't press the Import button for you.
 
 import secrets
 import shutil
+import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -68,6 +69,7 @@ from home_media_hub.health import evaluate, worst_severity
 from home_media_hub.history import HistoryStore
 from home_media_hub.models import with_distinct_names
 from home_media_hub.report import STATUS_HEADERS, status_cells
+from home_media_hub.web.folder_picker import PickerUnavailable, pick_folder
 from home_media_hub.web.import_job import ImportJob, start_thread
 
 # Number of recent clips listed on the Clips page.
@@ -76,6 +78,13 @@ SEARCH_RESULT_LIMIT = 500
 # The format browsers send from an <input type="datetime-local">.
 DATETIME_LOCAL_FORMAT = "%Y-%m-%dT%H:%M"
 ALL_CAMERAS = ""
+# Requests from these addresses come from the PC running the hub itself.
+LOCAL_ADDRESSES = {"127.0.0.1", "::1"}
+# Titles for the folder window, by which Browse button opened it.
+BROWSE_TITLES = {
+    "repo": "Choose the folder to keep clips in",
+    "import": "Choose the folder to import clips from",
+}
 
 
 def _human_size(size_bytes):
@@ -171,8 +180,11 @@ def _same_origin(req):
 
 
 def create_app(config, now=None, copy_file=shutil.copy2, run_import=start_thread,
-               config_path=None):
+               config_path=None, folder_picker=pick_folder):
     """Build the Flask app for ``config``.
+
+    :param folder_picker: For tests: replaces the Windows "Select Folder"
+        window opened by the Browse buttons.
 
     :param config_path: The config file, so the "Change" button can save a
         new repo folder in it. Without it the repo can't be changed here.
@@ -191,6 +203,7 @@ def create_app(config, now=None, copy_file=shutil.copy2, run_import=start_thread
     live = {"clips": config.clips}
     now = now or (lambda: datetime.now(timezone.utc))
     import_job = ImportJob(copy=copy_file, runner=run_import)
+    picker_lock = threading.Lock()  # One folder window at a time.
     # Stored on the app so tests can look at it.
     app.extensions["hmh_import_job"] = import_job
 
@@ -353,6 +366,30 @@ def create_app(config, now=None, copy_file=shutil.copy2, run_import=start_thread
     def import_status():
         """How far the current or last import has got (polled by the dialog)."""
         return import_job.snapshot()
+
+    @app.post("/folders/browse")
+    def browse_for_folder():
+        """Open the Windows folder window on this PC; return the chosen path.
+
+        Answers ``{"folder": "D:\\Arlo clips"}``, or ``{"folder": null}`` if
+        the window was cancelled. The request waits while the window is open.
+        """
+        if request.remote_addr not in LOCAL_ADDRESSES:
+            # Only the person at this PC can see the window it would open.
+            return {"error": "Browse only works on the PC running the hub. "
+                             "Type the path instead."}, 403
+        if not picker_lock.acquire(blocking=False):
+            return {"error": "A folder window is already open. Look for it behind "
+                             "the browser."}, 409
+        try:
+            data = request.get_json(silent=True) or {}
+            title = BROWSE_TITLES.get(data.get("purpose"), "Select folder")
+            folder = folder_picker(clean_folder_text(data.get("initial", "")), title=title)
+        except PickerUnavailable as exc:
+            return {"error": str(exc)}, 501
+        finally:
+            picker_lock.release()
+        return {"folder": folder}
 
     @app.post("/clips/repo")
     def change_repo():

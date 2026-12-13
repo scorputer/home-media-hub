@@ -141,7 +141,8 @@ src/home_media_hub/
     report.py         Plain-text report formatting
     clips.py          Copies clips to the repo and searches them (no Arlo code)
     config_file.py    Changes one setting in config.toml, keeping comments
-    web/              The browser GUI (Flask app, import job, templates, CSS, JS)
+    web/              The browser GUI (Flask app, import job, folder picker,
+                      templates, CSS, JS)
     cli.py            The `hmh` command
 tests/                Unit tests (run in GitHub Actions)
 docs/                 Design notes and setup guides

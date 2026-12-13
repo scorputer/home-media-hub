@@ -177,6 +177,17 @@ file that replaces the original in one step, so a bad edit or a crash
 can't break the config. The running app switches to the new repo
 immediately. It is refused while an import is running.
 
+## Folder picker
+
+Browsers never reveal real folder paths, so the **Browse…** buttons
+call `POST /folders/browse`, which opens tkinter's `askdirectory` on
+the server PC (`web/folder_picker.py`) and returns the chosen path (or
+`null` if cancelled). Because the window appears on the server's
+desktop, the endpoint only answers requests from `127.0.0.1`/`::1`
+(403 otherwise), allows one window at a time (409), and returns 501
+when there is no desktop or no tkinter. The picker is injected into
+`create_app`, so tests use a fake and never open a window.
+
 ## Clip index and search
 
 `clips.index_clips` lists the repo folder (top level only) and reads each

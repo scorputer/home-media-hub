@@ -49,6 +49,37 @@
     button.addEventListener("click", () => button.closest("dialog").close());
   });
 
+  // --- Browse buttons -------------------------------------------------------
+  // data-browse="<input id>": ask the hub to open the Windows folder window
+  // (it runs on this PC), then put the chosen folder in that input. The
+  // request waits until the window is closed.
+  document.querySelectorAll("[data-browse]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const input = document.getElementById(button.dataset.browse);
+      const note = button.closest("dialog")
+        .querySelector(`[data-role="${button.dataset.message}"]`);
+      button.disabled = true;
+      note.classList.remove("error");
+      note.textContent = "A folder window has opened. If you can't see it, " +
+                         "look behind this browser window.";
+      const [ok, data] = await postJson(button.dataset.browseUrl,
+                                        {initial: input.value, purpose: button.dataset.purpose});
+      button.disabled = false;
+      note.textContent = "";
+      if (!ok) {
+        note.textContent = data.error;
+        note.classList.add("error");
+        return;
+      }
+      if (data.folder) {
+        input.value = data.folder;
+        // Tell the dialog the folder changed (clears an old scan result).
+        input.dispatchEvent(new Event("input"));
+      }
+      input.focus();
+    });
+  });
+
   // --- Import dialog --------------------------------------------------------
   const importDialog = document.getElementById("import-dialog");
   if (importDialog) {

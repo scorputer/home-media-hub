@@ -227,6 +227,10 @@ dialog.dialog input[type="text"] {
   color: inherit;
 }
 dialog.dialog progress { width: 100%; height: 1.1rem; }
+/* Folder box with its Browse button beside it. */
+.folder-row { display: flex; gap: 0.5rem; }
+.folder-row input[type="text"] { flex: 1; min-width: 0; }
+.folder-row button { margin-right: 0; white-space: nowrap; }
 .dialog-message { min-height: 1.4em; }
 .dialog-message.error, dialog.dialog .error { color: var(--critical); }
 .dialog-buttons { display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 1rem; }
