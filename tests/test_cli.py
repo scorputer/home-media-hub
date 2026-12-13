@@ -234,14 +234,14 @@ def test_same_named_cameras_get_separate_estimates(config_file):
 def clips_config_file(config_file, tmp_path):
     """Add a [clips] section, with one clip on a pretend USB stick."""
     path, data_dir = config_file
-    stick, dest = tmp_path / "stick", tmp_path / "clips"
-    clip = stick / "AB12345" / "20261212" / "clip1.mp4"
+    stick, repo = tmp_path / "Arlo", tmp_path / "repo"
+    clip = stick / "000000" / "AB63367JD3A59_00000a1a_20261031_203141.mp4"
     clip.parent.mkdir(parents=True)
     clip.write_bytes(b"video")
     with path.open("a", encoding="utf-8") as handle:
-        handle.write(f'\n[clips]\nsource = "{stick.as_posix()}"\n'
-                     f'destination = "{dest.as_posix()}"\n')
-    return path, stick, dest
+        handle.write(f'\n[clips]\nstick = "{stick.as_posix()}"\n'
+                     f'repo = "{repo.as_posix()}"\n')
+    return path, stick, repo
 
 
 def test_import_clips_requires_clips_section(config_file):
@@ -252,13 +252,13 @@ def test_import_clips_requires_clips_section(config_file):
 
 
 def test_import_clips_copies_then_skips_on_second_run(clips_config_file):
-    path, _, dest = clips_config_file
+    path, _, repo = clips_config_file
     code, out, _ = run(["--config", str(path), "import-clips"])
     assert code == EXIT_OK
-    assert "Copied 1 new clip(s), skipped 0" in out
-    assert len(list(dest.rglob("*.mp4"))) == 1
+    assert "Copied 1 new clip(s) to the repo, skipped 0 already there." in out
+    assert [p.name for p in repo.iterdir()] == ["AB63367JD3A59_00000a1a_20261031_203141.mp4"]
     code, out, _ = run(["--config", str(path), "import-clips"])
-    assert "Copied 0 new clip(s), skipped 1" in out
+    assert "Copied 0 new clip(s) to the repo, skipped 1 already there." in out
 
 
 def test_import_clips_reports_failures_with_error_code(clips_config_file, monkeypatch):

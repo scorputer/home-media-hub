@@ -14,8 +14,8 @@ Sub-commands
     Check the configured email and password for hidden characters
     WITHOUT contacting Arlo (so it can't count as a failed sign-in).
 ``hmh import-clips``
-    Copy new video clips from the [clips] source to the destination,
-    sorted by camera and date. The source is never changed.
+    Copy new video clips from the [clips] stick folder into the flat clip
+    repo. The stick is never changed.
 ``hmh web``
     Start the browser GUI (see home_media_hub.web).
 
@@ -77,7 +77,7 @@ def build_parser():
         "check-credentials",
         help="Check the email and password for hidden characters (does not contact Arlo).",
     )
-    sub.add_parser("import-clips", help="Copy new video clips to the [clips] destination.")
+    sub.add_parser("import-clips", help="Copy new video clips from the stick to the clip repo.")
 
     web = sub.add_parser("web", help="Start the browser GUI.")
     web.add_argument("--open", action="store_true", help="Open it in your web browser.")
@@ -161,23 +161,15 @@ def _cmd_check_credentials(config, out):
     return EXIT_ERROR
 
 
-def _device_names(config):
-    """Return {serial: name} from history, without creating a database."""
-    if not config.history_path.exists():
-        return {}
-    with HistoryStore(config.history_path) as store:
-        return store.device_names()
-
-
 def _cmd_import_clips(config, out):
     clips = config.clips
     if not clips.configured:
-        raise ConfigError("Set 'source' and 'destination' in the [clips] section of your config.")
-    result = import_clips(clips.source, clips.destination, _device_names(config))
-    print(f"Copied {len(result.copied)} new clip(s), "
-          f"skipped {result.skipped} already collected.", file=out)
-    for source, error in result.failed:
-        print(f"FAILED: {source}: {error}", file=out)
+        raise ConfigError("Set 'stick' and 'repo' in the [clips] section of your config.")
+    result = import_clips(clips.stick, clips.repo)
+    print(f"Copied {len(result.copied)} new clip(s) to the repo, "
+          f"skipped {result.skipped} already there.", file=out)
+    for clip, error in result.failed:
+        print(f"FAILED: {clip}: {error}", file=out)
     return EXIT_ERROR if result.failed else EXIT_OK
 
 

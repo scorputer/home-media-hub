@@ -1,162 +1,110 @@
-"""Copy Arlo video clips from the hub's USB stick to a collection folder.
+"""Copy Arlo clips from the hub's USB stick into a clip repository, and search them.
 
 Where the files come from
 -------------------------
-The SmartHub records MP4 clips onto its USB stick. With a USB switch, that
-stick can be moved to the router, which shares it on the network. The
-``source`` in ``[clips]`` points at that share; ``destination`` is where
-clips are collected (another share, a NAS, or a local folder).
+The SmartHub records MP4 clips onto its USB stick, inside an ``Arlo``
+folder split into numbered folders: ``Arlo/000000``, ``Arlo/000001`` and so
+on. Each file name says which camera recorded it and when::
+
+    AB63367JD3A59_00000a1a_20261031_203141.mp4
+    ^ camera ID   ^ counter ^ date   ^ time (20:31:41)
+      (serial)
+
+The ``stick`` setting in ``[clips]`` points at that ``Arlo`` folder,
+wherever it can be reached (for example the router's USB share). The
+``repo`` setting is the clip repository: **one flat folder** that every
+clip is copied into, with its original name.
 
 Safety rules this module follows
 --------------------------------
-* **The source is read-only.** Nothing on the stick is ever changed,
-  renamed or deleted: the hub manages its own files.
+* **The stick is read-only.** Nothing on it is ever changed, renamed or
+  deleted: the hub manages its own files.
 * **No half-copied clips.** Each file is copied to ``<name>.partial`` and
   renamed only once complete, so an interrupted copy (network drop, PC
   sleep) never leaves a broken clip that looks finished.
-* **Run it as often as you like.** A clip already in the destination
-  (same name and size) is skipped, so repeated imports only copy new clips.
+* **Run it as often as you like.** A clip already in the repo (same name
+  and size) is skipped, so repeated imports only copy new clips. A
+  *different* clip with the same name is kept too, as ``<name>-1.mp4``.
 
-How clips are sorted
---------------------
-The SmartHub writes clips into numbered folders, ``Arlo/000000``,
-``Arlo/000001`` and so on. Each file name holds the camera's ID (its
-serial number), a counter and the recording date and time, e.g.
-``AB63367JD3A59_00000a1a_20261031_203141.mp4``. They are collected as:
-
-``<destination>/<camera>/<YYYY-MM-DD>/<file>.mp4``
-
-* Camera: if any folder or file name on the stick contains a camera's
-  serial number, the clip goes under that camera's name. Cameras that
-  share a name get the end of their serial added, e.g. ``es2 (D3A59)``.
-  Anything unrecognised goes to ``unknown-camera``: never silently dropped.
-* Date, first match wins:
-
-  1. a ``YYYYMMDD_HHMMSS`` recording time in the file name (the hub's
-     own naming, so this is what a real stick uses);
-  2. a ``YYYYMMDD`` folder name;
-  3. the file's last-modified time.
-
-  The hub's six-digit numbered folders are never taken for dates.
+Searching
+---------
+:func:`index_clips` reads the repo folder and works out each clip's camera
+and recording time from its file name; :func:`search_clips` filters that
+by camera and by a date/time range. The index is rebuilt from the folder
+every time, so it can never be out of date: there is no database to keep
+in step with the files.
 """
 
+import os
 import re
 import shutil
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import datetime
 from pathlib import Path
 
 from home_media_hub.models import distinct_names
 
 VIDEO_SUFFIXES = {".mp4"}
-UNKNOWN_CAMERA = "unknown-camera"
 PARTIAL_SUFFIX = ".partial"
+# Label and search key for clips whose file name doesn't say which camera.
+UNKNOWN_CAMERA = "Unknown camera"
+UNKNOWN_KEY = "unknown"
 
-# Characters Windows does not allow in file or folder names.
-_INVALID_NAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
-# A folder named like 20261212.
-_DATE_FOLDER = re.compile(r"^(\d{4})(\d{2})(\d{2})$")
-# A recording time inside a file name, like "..._20261031_203141.mp4".
-# Only the date part is captured; the (?<!\d) and (?!\d) make sure the
-# digits are not part of a longer number such as the clip counter.
-_DATE_IN_NAME = re.compile(r"(?<!\d)(\d{4})(\d{2})(\d{2})_\d{6}(?!\d)")
+# The hub's own naming: <camera ID>_<hex counter>_<YYYYMMDD>_<HHMMSS>.
+_ARLO_NAME = re.compile(
+    r"^(?P<serial>[A-Za-z0-9]+)_(?P<counter>[0-9A-Fa-f]+)_(?P<date>\d{8})_(?P<time>\d{6})$"
+)
 
 
 class ClipError(Exception):
     """Raised when an import cannot start (e.g. a share is unreachable)."""
 
 
-@dataclass(frozen=True)
-class PlannedCopy:
-    """One clip and where it should go."""
+# --- reading the hub's file names ------------------------------------------------
 
-    source: Path
-    target: Path
-    camera: str
-    day: date
+
+@dataclass(frozen=True)
+class ClipName:
+    """What a hub file name tells us about a clip."""
+
+    serial: str             # Camera ID, upper case.
+    recorded_at: datetime   # As written by the hub (its own clock and time zone).
+
+
+def parse_clip_name(file_name):
+    """Read camera and time from a hub file name, or return None.
+
+    >>> parse_clip_name("AB63367JD3A59_00000a1a_20261031_203141.mp4").recorded_at
+    datetime.datetime(2026, 10, 31, 20, 31, 41)
+    """
+    match = _ARLO_NAME.match(Path(file_name).stem)
+    if match is None:
+        return None
+    try:
+        recorded_at = datetime.strptime(match["date"] + match["time"], "%Y%m%d%H%M%S")
+    except ValueError:
+        return None  # e.g. month 13: not something the hub wrote.
+    return ClipName(serial=match["serial"].upper(), recorded_at=recorded_at)
+
+
+# --- copying from the stick to the repo ---------------------------------------
 
 
 @dataclass
 class ImportResult:
     """What an import did."""
 
-    copied: list = field(default_factory=list)   # PlannedCopy for each new clip.
-    skipped: int = 0                              # Already in the destination.
-    failed: list = field(default_factory=list)   # (source path, error text) pairs.
+    copied: list = field(default_factory=list)   # Repo path of each new clip.
+    skipped: int = 0                              # Already in the repo.
+    failed: list = field(default_factory=list)   # (stick path, error text) pairs.
 
 
-def safe_folder_name(text):
-    """Make ``text`` safe to use as a Windows folder name."""
-    cleaned = _INVALID_NAME_CHARS.sub("_", str(text)).strip().rstrip(".")
-    return cleaned or "unnamed"
-
-
-def camera_folder_names(devices):
-    """Map each serial number (upper case) to the folder name for its clips.
-
-    :param devices: ``{serial: camera name}``, e.g. from the history database.
-    """
-    # Two cameras called "es2" get the end of their serials added.
-    return {serial.upper(): safe_folder_name(label)
-            for serial, label in distinct_names(devices).items()}
-
-
-def find_clips(source):
-    """Return every video file under ``source``, in a stable order."""
+def find_clips(stick):
+    """Return every video file under ``stick`` (all numbered folders), sorted."""
     return sorted(
-        path for path in Path(source).rglob("*")
+        path for path in Path(stick).rglob("*")
         if path.is_file() and path.suffix.lower() in VIDEO_SUFFIXES
     )
-
-
-def _camera_for(parts, folders):
-    """Return the camera folder for a clip whose path is split into ``parts``."""
-    for part in parts:
-        upper = part.upper()
-        for serial, folder in folders.items():
-            if serial in upper:
-                return folder
-    return UNKNOWN_CAMERA
-
-
-def _date_from(match):
-    """Turn a (year, month, day) regex match into a date, or None if invalid."""
-    if match is None:
-        return None
-    try:
-        return date(*(int(group) for group in match.groups()))
-    except ValueError:
-        return None  # e.g. "20261399" is not a real date.
-
-
-def _day_for(folder_parts, path):
-    """Return the recording date of the clip at ``path``.
-
-    Tries the file name's recording time, then a YYYYMMDD folder, then the
-    file's modified time (see "How clips are sorted" above).
-    """
-    from_name = _date_from(_DATE_IN_NAME.search(path.stem))
-    if from_name:
-        return from_name
-    for part in folder_parts:
-        from_folder = _date_from(_DATE_FOLDER.match(part))
-        if from_folder:
-            return from_folder
-    return datetime.fromtimestamp(path.stat().st_mtime).date()
-
-
-def plan_import(source, destination, devices):
-    """Return a :class:`PlannedCopy` for every clip found under ``source``."""
-    source, destination = Path(source), Path(destination)
-    folders = camera_folder_names(devices)
-    plans = []
-    for clip in find_clips(source):
-        parts = clip.relative_to(source).parts
-        camera = _camera_for(parts, folders)
-        day = _day_for(parts[:-1], clip)
-        target = destination / camera / day.isoformat() / clip.name
-        plans.append(PlannedCopy(source=clip, target=target, camera=camera, day=day))
-    return plans
 
 
 def _numbered(target, number):
@@ -184,75 +132,112 @@ def _existing_copy_or_free_name(target, size):
         number += 1
 
 
-def import_clips(source, destination, devices, copy=shutil.copy2):
-    """Copy new clips from ``source`` into ``destination``.
+def import_clips(stick, repo, copy=shutil.copy2):
+    """Copy every new clip from the stick's numbered folders into the flat repo.
 
-    :param devices: ``{serial: camera name}`` used to name camera folders.
-    :param copy: The copy function (tests pass a failing one to check
-        error handling).
-    :raises ClipError: if the source or destination cannot be used at all.
+    :param copy: The copy function. ``shutil.copy2`` keeps each file's
+        modified time; tests pass a failing one to check error handling.
+    :raises ClipError: if the stick or repo cannot be used at all.
     :return: An :class:`ImportResult`. Individual clips that fail are
         listed in ``failed`` without stopping the rest of the import.
     """
-    source, destination = Path(source), Path(destination)
-    if not source.is_dir():
+    stick, repo = Path(stick), Path(repo)
+    if not stick.is_dir():
         raise ClipError(
-            f"Clip source not reachable: {source}. Is the USB stick switched to the router?"
+            f"Stick folder not reachable: {stick}. Is the USB stick switched to the router?"
         )
     try:
-        destination.mkdir(parents=True, exist_ok=True)
+        repo.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
-        raise ClipError(f"Clip destination not usable: {destination} ({exc})") from exc
+        raise ClipError(f"Clip repo not usable: {repo} ({exc})") from exc
 
     result = ImportResult()
-    for plan in plan_import(source, destination, devices):
+    for clip in find_clips(stick):
         partial = None
         try:
-            size = plan.source.stat().st_size
-            already, target = _existing_copy_or_free_name(plan.target, size)
+            already, target = _existing_copy_or_free_name(repo / clip.name, clip.stat().st_size)
             if already:
                 result.skipped += 1
                 continue
-            target.parent.mkdir(parents=True, exist_ok=True)
             partial = target.with_name(target.name + PARTIAL_SUFFIX)
-            copy(plan.source, partial)
+            copy(clip, partial)
             partial.replace(target)  # Only now does the clip appear under its real name.
-            result.copied.append(PlannedCopy(plan.source, target, plan.camera, plan.day))
+            result.copied.append(target)
         except OSError as exc:
-            result.failed.append((plan.source, str(exc)))
+            result.failed.append((clip, str(exc)))
             if partial is not None:
                 partial.unlink(missing_ok=True)  # Never leave half-copied files behind.
     return result
 
 
+# --- indexing and searching the repo -------------------------------------------
+
+
 @dataclass(frozen=True)
-class CollectedClip:
-    """A clip already in the destination, for the GUI's list."""
+class IndexedClip:
+    """One clip in the repo, ready to search and show."""
 
-    camera: str
-    day: str
     name: str
-    size_bytes: int
     path: Path
+    camera_key: str         # Serial number, or UNKNOWN_KEY; used by the search.
+    camera: str             # What to show, e.g. "es2 (D3A59)".
+    recorded_at: datetime
+    time_from_name: bool    # False: name had no time, so the file's time is used.
+    size_bytes: int
 
 
-def collected_clips(destination, limit=50):
-    """Return the most recent clips in ``destination``, newest first.
+def _camera_labels(devices):
+    """``{SERIAL: label}``, with same-named cameras told apart."""
+    return {serial.upper(): label for serial, label in distinct_names(devices).items()}
 
-    Expects the ``<camera>/<YYYY-MM-DD>/<file>`` layout this module creates.
+
+def index_clips(repo, devices):
+    """Return every clip in the repo folder, newest first.
+
+    :param devices: ``{serial: camera name}`` from the history database, to
+        show camera names. A serial not in it is shown as the serial itself.
     """
-    destination = Path(destination)
-    if not destination.is_dir():
+    repo = Path(repo)
+    if not repo.is_dir():
         return []
+    labels = _camera_labels(devices)
     clips = []
-    for path in find_clips(destination):
-        relative = path.relative_to(destination).parts
-        if len(relative) != 3:
-            continue  # Not something this module put there.
-        camera, day, name = relative
-        clips.append(CollectedClip(camera, day, name, path.stat().st_size, path))
-    # Newest day first, then newest file; the name breaks exact ties so the
-    # list doesn't shuffle between page loads.
-    clips.sort(key=lambda clip: (clip.day, clip.path.stat().st_mtime, clip.name),
-               reverse=True)
-    return clips[:limit]
+    # os.scandir lists the folder in one pass and is fast even for many files.
+    with os.scandir(repo) as entries:
+        for entry in entries:
+            path = Path(entry.path)
+            if not entry.is_file() or path.suffix.lower() not in VIDEO_SUFFIXES:
+                continue  # Sub-folders and .partial files are not clips.
+            info = entry.stat()
+            parsed = parse_clip_name(entry.name)
+            if parsed:
+                key, camera = parsed.serial, labels.get(parsed.serial, parsed.serial)
+                recorded_at, from_name = parsed.recorded_at, True
+            else:
+                key, camera = UNKNOWN_KEY, UNKNOWN_CAMERA
+                recorded_at, from_name = datetime.fromtimestamp(info.st_mtime), False
+            clips.append(IndexedClip(entry.name, path, key, camera, recorded_at,
+                                     from_name, info.st_size))
+    # The name breaks ties so the order is the same on every page load.
+    clips.sort(key=lambda clip: (clip.recorded_at, clip.name), reverse=True)
+    return clips
+
+
+def camera_choices(clips):
+    """Return ``[(camera_key, label), ...]`` for the cameras that have clips."""
+    return sorted({(c.camera_key, c.camera) for c in clips}, key=lambda kv: kv[1].lower())
+
+
+def search_clips(clips, camera_key=None, start=None, end=None):
+    """Filter indexed clips, keeping their order.
+
+    :param camera_key: A key from :func:`camera_choices`; None means all cameras.
+    :param start: Keep clips recorded at or after this time (None: no limit).
+    :param end: Keep clips recorded *before* this time (None: no limit).
+    """
+    return [
+        clip for clip in clips
+        if (camera_key is None or clip.camera_key == camera_key)
+        and (start is None or clip.recorded_at >= start)
+        and (end is None or clip.recorded_at < end)
+    ]

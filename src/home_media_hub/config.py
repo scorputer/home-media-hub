@@ -64,18 +64,19 @@ class Thresholds:
 class ClipSettings:
     """Where to copy Arlo video clips from and to (both optional).
 
-    ``source`` is where the hub's USB stick appears on the network (e.g.
-    the router's USB share); ``destination`` is where clips are collected.
-    The source is only ever read, never changed.
+    ``stick`` is the hub's ``Arlo`` folder on its USB stick, wherever it can
+    be reached (e.g. the router's USB share). It is only ever read, never
+    changed. ``repo`` is the clip repository: one flat folder that all clips
+    are copied into, and that the GUI indexes and searches.
     """
 
-    source: Path | None = None
-    destination: Path | None = None
+    stick: Path | None = None
+    repo: Path | None = None
 
     @property
     def configured(self):
         """True when both folders are set."""
-        return self.source is not None and self.destination is not None
+        return self.stick is not None and self.repo is not None
 
 
 @dataclass(frozen=True)
@@ -158,17 +159,23 @@ def _is_inside(inner, outer):
 
 def _parse_clips(section):
     """Build :class:`ClipSettings`, checking the two folders make sense together."""
-    source = _optional_str(section, "source")
-    destination = _optional_str(section, "destination")
-    if (source is None) != (destination is None):
-        raise ConfigError("[clips] needs both 'source' and 'destination', or neither.")
-    if source is None:
+    for old_key in ("source", "destination"):
+        if old_key in section:
+            # Renamed during 0.3.0 development; say so instead of ignoring it.
+            raise ConfigError(
+                f"[clips] '{old_key}' has been renamed: use 'stick' and 'repo'."
+            )
+    stick = _optional_str(section, "stick")
+    repo = _optional_str(section, "repo")
+    if (stick is None) != (repo is None):
+        raise ConfigError("[clips] needs both 'stick' and 'repo', or neither.")
+    if stick is None:
         return ClipSettings()
     # Copying a folder into itself (or the other way round) would import the
     # same clips over and over, so refuse it up front.
-    if _is_inside(destination, source) or _is_inside(source, destination):
-        raise ConfigError("[clips] 'source' and 'destination' must be separate folders.")
-    return ClipSettings(source=Path(source), destination=Path(destination))
+    if _is_inside(repo, stick) or _is_inside(stick, repo):
+        raise ConfigError("[clips] 'stick' and 'repo' must be separate folders.")
+    return ClipSettings(stick=Path(stick), repo=Path(repo))
 
 
 def _parse_web(section):

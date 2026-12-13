@@ -24,11 +24,11 @@ def client_for(config):
     return app.test_client()
 
 
-def with_clips(config, source, destination):
+def with_clips(config, stick, repo):
     """Return ``config`` with a [clips] section."""
     return type(config)(
         arlo=config.arlo, thresholds=config.thresholds, data_dir=config.data_dir,
-        clips=ClipSettings(source=source, destination=destination),
+        clips=ClipSettings(stick=stick, repo=repo),
     )
 
 
@@ -80,62 +80,144 @@ def test_security_headers_are_set(config):
 
 # --- clips page --------------------------------------------------------------------
 
+ES2_A = "AB63367JD3A59_00000a1a_20261031_203141.mp4"
+ES2_B = "AB63367RD00D9_00000a1b_20261101_080000.mp4"
+P2 = "5JX1867CB0DE7_00000a1c_20261101_120500.mp4"
+
 
 def test_clips_page_when_not_configured(config):
     page = client_for(config).get("/clips").get_data(as_text=True)
     assert "isn't set up yet" in page
 
 
-def test_clips_page_reports_unreachable_source(config, tmp_path):
-    cfg = with_clips(config, tmp_path / "offline", tmp_path / "dest")
+def test_clips_page_reports_unreachable_stick(config, tmp_path):
+    cfg = with_clips(config, tmp_path / "offline", tmp_path / "repo")
     page = client_for(cfg).get("/clips").get_data(as_text=True)
     assert "Not reachable" in page
     assert "disabled" in page  # Import button is disabled.
+    assert "The repo is empty" in page
 
 
 @pytest.fixture
-def stick_and_dest(tmp_path):
-    stick = tmp_path / "stick"
-    clip = stick / "arlo" / "P2SERIAL" / "20261212" / "clip.mp4"
-    clip.parent.mkdir(parents=True)
-    clip.write_bytes(b"x" * 2048)
-    return stick, tmp_path / "dest"
+def stick_and_repo(tmp_path):
+    """A fake Arlo folder with numbered folders and real-looking names."""
+    stick = tmp_path / "Arlo"
+    for relative in (f"000000/{ES2_A}", f"000000/{ES2_B}", f"000001/{P2}"):
+        clip = stick / relative
+        clip.parent.mkdir(parents=True, exist_ok=True)
+        clip.write_bytes(b"x" * 2048)
+    return stick, tmp_path / "repo"
 
 
-def test_import_button_copies_clips_and_lists_them(config, stick_and_dest):
-    stick, dest = stick_and_dest
-    cfg = with_clips(config, stick, dest)
-    seed(cfg, [(1, [make_status(device_id="P2SERIAL", name="p2")])])
+@pytest.fixture
+def imported(config, stick_and_repo):
+    """A client whose repo already holds the three clips, with camera names."""
+    stick, repo = stick_and_repo
+    cfg = with_clips(config, stick, repo)
+    seed(cfg, [(1, [make_status(device_id="AB63367JD3A59", name="es2"),
+                    make_status(device_id="AB63367RD00D9", name="es2"),
+                    make_status(device_id="5JX1867CB0DE7", name="p2")])])
     client = client_for(cfg)
+    client.post("/clips/import")
+    return client
+
+
+def test_import_button_copies_clips_flat_and_lists_them(config, stick_and_repo):
+    stick, repo = stick_and_repo
+    client = client_for(with_clips(config, stick, repo))
 
     before = client.get("/clips").get_data(as_text=True)
-    assert "1 clip(s) on the stick" in before
-    assert "No clips collected yet" in before
+    assert "3 clip(s) on the stick" in before
+    assert "The repo is empty" in before
 
     page = client.post("/clips/import", follow_redirects=True).get_data(as_text=True)
-    assert "Copied 1 new clip(s); 0 already collected." in page
-    assert (dest / "p2" / "2026-12-12" / "clip.mp4").exists()
-    assert "2026-12-12" in page and "2.0 KB" in page
+    assert "Copied 3 new clip(s) to the repo; 0 already there." in page
+    assert sorted(p.name for p in repo.iterdir()) == sorted([ES2_A, ES2_B, P2])
+    assert "3 clip(s) in the repo" in page
+    assert "2026-10-31 20:31:41" in page and "2.0 KB" in page
 
     again = client.post("/clips/import", follow_redirects=True).get_data(as_text=True)
-    assert "Copied 0 new clip(s); 1 already collected." in again
+    assert "Copied 0 new clip(s) to the repo; 3 already there." in again
 
 
-def test_import_reports_per_clip_failures(config, stick_and_dest):
-    stick, dest = stick_and_dest
+def test_camera_dropdown_lists_all_and_each_camera(imported):
+    page = imported.get("/clips").get_data(as_text=True)
+    assert '<option value="">All cameras</option>' in page
+    for key, label in [("AB63367JD3A59", "es2 (D3A59)"), ("AB63367RD00D9", "es2 (D00D9)"),
+                       ("5JX1867CB0DE7", "p2")]:
+        assert f'<option value="{key}" >{label}</option>' in page
+
+
+def test_search_by_camera_shows_only_that_camera_and_keeps_selection(imported):
+    page = imported.get("/clips?camera=AB63367JD3A59").get_data(as_text=True)
+    assert ES2_A in page and ES2_B not in page and P2 not in page
+    assert '<option value="AB63367JD3A59" selected>' in page
+    assert "1 clip(s) found" in page
+    assert "Clear" in page
+
+
+def test_search_by_time_range_and_to_is_inclusive_to_the_minute(imported):
+    # "To 20:31" must include the clip recorded at 20:31:41.
+    page = imported.get("/clips?start=2026-10-31T20:00&end=2026-10-31T20:31").get_data(
+        as_text=True)
+    assert ES2_A in page and ES2_B not in page and P2 not in page
+    assert 'value="2026-10-31T20:00"' in page  # The form remembers the search.
+
+
+def test_search_with_no_matches_says_so(imported):
+    page = imported.get("/clips?start=2027-01-01T00:00").get_data(as_text=True)
+    assert "No clips match this search." in page
+
+
+@pytest.mark.parametrize("query, message", [
+    ("start=yesterday", "From time not understood"),
+    ("end=2026-13-01T00:00", "To time not understood"),
+    ("start=2026-11-02T00:00&end=2026-11-01T00:00", "after the"),
+])
+def test_bad_search_explains_and_shows_all_clips(imported, query, message):
+    page = imported.get(f"/clips?{query}").get_data(as_text=True)
+    assert message in page
+    assert "3 clip(s) found" in page
+
+
+def test_search_results_are_limited_but_total_is_reported(imported, monkeypatch):
+    import home_media_hub.web as web
+    monkeypatch.setattr(web, "SEARCH_RESULT_LIMIT", 2)
+    page = imported.get("/clips").get_data(as_text=True)
+    assert "3 clip(s) found; showing the newest" in page
+    assert ES2_A not in page  # The oldest clip is the one left out.
+
+
+def test_clip_without_hub_name_is_marked_with_file_time(config, tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "renamed.mp4").write_bytes(b"x")
+    page = client_for(with_clips(config, tmp_path / "Arlo", repo)).get("/clips").get_data(
+        as_text=True)
+    assert "Unknown camera" in page
+    assert "file's modified time is shown" in page
+
+
+def test_search_text_is_escaped(imported):
+    page = imported.get("/clips?camera=<script>x</script>").get_data(as_text=True)
+    assert "<script>x" not in page
+
+
+def test_import_reports_per_clip_failures(config, stick_and_repo):
+    stick, repo = stick_and_repo
 
     def broken_copy(src, dst):
         raise OSError("disk full")
 
-    app = create_app(with_clips(config, stick, dest), now=lambda: NOW, copy_file=broken_copy)
+    app = create_app(with_clips(config, stick, repo), now=lambda: NOW, copy_file=broken_copy)
     page = app.test_client().post(
         "/clips/import", follow_redirects=True).get_data(as_text=True)
-    assert "Failed: clip.mp4: disk full" in page
-    assert not list(dest.rglob("*" + PARTIAL_SUFFIX))
+    assert f"Failed: {P2}: disk full" in page
+    assert not list(repo.glob("*" + PARTIAL_SUFFIX))
 
 
-def test_import_with_unreachable_source_shows_error(config, tmp_path):
-    cfg = with_clips(config, tmp_path / "offline", tmp_path / "dest")
+def test_import_with_unreachable_stick_shows_error(config, tmp_path):
+    cfg = with_clips(config, tmp_path / "offline", tmp_path / "repo")
     page = client_for(cfg).post("/clips/import", follow_redirects=True).get_data(as_text=True)
     assert "not reachable" in page
 
@@ -143,27 +225,27 @@ def test_import_with_unreachable_source_shows_error(config, tmp_path):
 def test_import_when_not_configured_shows_error(config):
     page = client_for(config).post("/clips/import", follow_redirects=True).get_data(
         as_text=True)
-    assert "Set &#39;source&#39; and &#39;destination&#39;" in page
+    assert "Set &#39;stick&#39; and &#39;repo&#39;" in page
 
 
-def test_cross_site_post_is_refused(config, stick_and_dest):
-    stick, dest = stick_and_dest
-    client = client_for(with_clips(config, stick, dest))
+def test_cross_site_post_is_refused(config, stick_and_repo):
+    stick, repo = stick_and_repo
+    client = client_for(with_clips(config, stick, repo))
     response = client.post("/clips/import", headers={"Origin": "https://evil.example"})
     assert response.status_code == 403
-    assert not dest.exists()  # Nothing was imported.
+    assert not repo.exists()  # Nothing was imported.
 
 
-def test_same_site_post_is_allowed(config, stick_and_dest):
-    stick, dest = stick_and_dest
-    client = client_for(with_clips(config, stick, dest))
+def test_same_site_post_is_allowed(config, stick_and_repo):
+    stick, repo = stick_and_repo
+    client = client_for(with_clips(config, stick, repo))
     response = client.post("/clips/import", headers={"Origin": "http://localhost"})
     assert response.status_code == 302
 
 
-def test_only_one_import_at_a_time(config, stick_and_dest):
-    stick, dest = stick_and_dest
-    app = create_app(with_clips(config, stick, dest), now=lambda: NOW)
+def test_only_one_import_at_a_time(config, stick_and_repo):
+    stick, repo = stick_and_repo
+    app = create_app(with_clips(config, stick, repo), now=lambda: NOW)
     client = app.test_client()
     # Hold the lock, as a running import would.
     with app.extensions["hmh_import_lock"]:

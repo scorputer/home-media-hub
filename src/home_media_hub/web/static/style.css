@@ -129,6 +129,35 @@ button {
 }
 button:disabled { opacity: 0.5; cursor: not-allowed; }
 
+/* Clip search: the fields sit in a row and wrap on narrow windows. */
+form.search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+form.search label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+form.search select,
+form.search input {
+  font: inherit;
+  /* Same height for the drop-down and date boxes, so the labels line up. */
+  box-sizing: border-box;
+  height: 2.4rem;
+  padding: 0 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: inherit;
+}
+form.search a { padding-bottom: 0.5rem; color: var(--accent); }
+
 code { font-size: 0.9em; }
 
 footer { text-align: center; color: var(--muted); font-size: 0.8rem; padding: 2rem; }

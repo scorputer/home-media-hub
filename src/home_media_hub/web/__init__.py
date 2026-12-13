@@ -7,8 +7,10 @@ What it shows
   It reads *stored* readings only and never signs in to Arlo itself, so
   opening the page can't trigger two-factor prompts or failed sign-ins.
   Readings come from scheduled ``hmh check`` runs.
-* **Clips** (``/clips``): the configured source and destination, the most
-  recently collected clips, and an "Import new clips" button.
+* **Clips** (``/clips``): the stick and repo folders, an "Import new
+  clips" button, and a search of the repo by camera (one or all) and by a
+  date/time range. Search uses a normal GET form, so a search is just a
+  URL you can bookmark, e.g. ``/clips?camera=AB63367JD3A59&start=...``.
 
 Beginner notes
 --------------
@@ -32,13 +34,20 @@ malicious page in your browser can't press the Import button for you.
 import secrets
 import shutil
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
 from flask import Flask, abort, flash, redirect, render_template, request, url_for
 
 from home_media_hub import __version__
-from home_media_hub.clips import ClipError, collected_clips, find_clips, import_clips
+from home_media_hub.clips import (
+    ClipError,
+    camera_choices,
+    find_clips,
+    import_clips,
+    index_clips,
+    search_clips,
+)
 from home_media_hub.drain import estimates_from_history
 from home_media_hub.health import evaluate, worst_severity
 from home_media_hub.history import HistoryStore
@@ -46,7 +55,11 @@ from home_media_hub.models import with_distinct_names
 from home_media_hub.report import STATUS_HEADERS, status_cells
 
 # Number of recent clips listed on the Clips page.
-RECENT_CLIP_LIMIT = 50
+# Most search results shown on one page; the total is still reported.
+SEARCH_RESULT_LIMIT = 500
+# The format browsers send from an <input type="datetime-local">.
+DATETIME_LOCAL_FORMAT = "%Y-%m-%dT%H:%M"
+ALL_CAMERAS = ""
 
 
 def _human_size(size_bytes):
@@ -62,6 +75,49 @@ def _human_size(size_bytes):
 def _local_time(moment):
     """Show a UTC time in the PC's own time zone, e.g. "2026-12-12 18:05"."""
     return moment.astimezone().strftime("%Y-%m-%d %H:%M")
+
+
+def _device_names(config):
+    """Return {serial: name} from history, without creating a database."""
+    if not config.history_path.exists():
+        return {}
+    with HistoryStore(config.history_path) as store:
+        return store.device_names()
+
+
+def _parse_search_time(text, label):
+    """Turn a datetime-local value into a datetime.
+
+    :return: (datetime or None, error message or None). Empty means "no limit".
+    """
+    if not text:
+        return None, None
+    try:
+        return datetime.strptime(text, DATETIME_LOCAL_FORMAT), None
+    except ValueError:
+        return None, f"{label} time not understood: {text!r}."
+
+
+def _search_from_args(args):
+    """Read the search form, returning (form values, filters, error messages).
+
+    ``end`` is inclusive to the minute: "to 20:31" includes a clip recorded
+    at 20:31:41, so one minute is added before filtering with "before end".
+    """
+    form = {name: args.get(name, "").strip() for name in ("camera", "start", "end")}
+    errors = []
+    start, error = _parse_search_time(form["start"], "From")
+    errors += [error] if error else []
+    end, error = _parse_search_time(form["end"], "To")
+    errors += [error] if error else []
+    if start and end and start > end:
+        errors.append("The 'From' time is after the 'To' time.")
+    filters = {
+        "camera_key": form["camera"] or None,
+        "start": start,
+        "end": end + timedelta(minutes=1) if end else None,
+    }
+    return form, filters, errors
 
 
 def _same_origin(req):
@@ -135,25 +191,40 @@ def create_app(config, now=None, copy_file=shutil.copy2):
     @app.get("/clips")
     def clips_page():
         clips = config.clips
-        source_count, source_error = None, None
-        if clips.configured:
-            try:
-                if clips.source.is_dir():
-                    source_count = len(find_clips(clips.source))
-                else:
-                    source_error = "Not reachable. Is the USB stick switched to the router?"
-            except OSError as exc:
-                source_error = f"Not reachable ({exc})"
-        recent = collected_clips(clips.destination, RECENT_CLIP_LIMIT) if clips.configured else []
+        if not clips.configured:
+            return render_template("clips.html", clips=clips)
+        stick_count, stick_error = None, None
+        try:
+            if clips.stick.is_dir():
+                stick_count = len(find_clips(clips.stick))
+            else:
+                stick_error = "Not reachable. Is the USB stick switched to the router?"
+        except OSError as exc:
+            stick_error = f"Not reachable ({exc})"
+
+        form, filters, errors = _search_from_args(request.args)
+        index = index_clips(clips.repo, _device_names(config))
+        # If the form had a mistake, show everything rather than a wrong subset.
+        found = index if errors else search_clips(index, **filters)
         return render_template(
             "clips.html",
             clips=clips,
-            source_count=source_count,
-            source_error=source_error,
-            recent=[
-                {"camera": c.camera, "day": c.day, "name": c.name,
+            stick_count=stick_count,
+            stick_error=stick_error,
+            repo_count=len(index),
+            cameras=camera_choices(index),
+            all_cameras=ALL_CAMERAS,
+            form=form,
+            errors=errors,
+            searched=any(form.values()),
+            total=len(found),
+            results=[
+                {"camera": c.camera,
+                 "recorded": c.recorded_at.strftime("%Y-%m-%d %H:%M:%S"),
+                 "time_from_name": c.time_from_name,
+                 "name": c.name,
                  "size": _human_size(c.size_bytes)}
-                for c in recent
+                for c in found[:SEARCH_RESULT_LIMIT]
             ],
         )
 
@@ -161,25 +232,20 @@ def create_app(config, now=None, copy_file=shutil.copy2):
     def run_import():
         clips = config.clips
         if not clips.configured:
-            flash("Set 'source' and 'destination' in the [clips] section of your config.",
-                  "error")
+            flash("Set 'stick' and 'repo' in the [clips] section of your config.", "error")
             return redirect(url_for("clips_page"))
         if not import_lock.acquire(blocking=False):
             flash("An import is already running.", "error")
             return redirect(url_for("clips_page"))
         try:
-            devices = {}
-            if config.history_path.exists():
-                with HistoryStore(config.history_path) as store:
-                    devices = store.device_names()
-            result = import_clips(clips.source, clips.destination, devices, copy=copy_file)
+            result = import_clips(clips.stick, clips.repo, copy=copy_file)
         except ClipError as exc:
             flash(str(exc), "error")
         else:
-            flash(f"Copied {len(result.copied)} new clip(s); "
-                  f"{result.skipped} already collected.", "ok")
-            for source, error in result.failed:
-                flash(f"Failed: {source.name}: {error}", "error")
+            flash(f"Copied {len(result.copied)} new clip(s) to the repo; "
+                  f"{result.skipped} already there.", "ok")
+            for clip, error in result.failed:
+                flash(f"Failed: {clip.name}: {error}", "error")
         finally:
             import_lock.release()
         return redirect(url_for("clips_page"))
