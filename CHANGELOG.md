@@ -21,3 +21,15 @@ uses [Semantic Versioning](https://semver.org/).
   Windows and Linux, Python 3.11 and 3.13.
 - Documentation: README, design notes and Arlo setup guide.
 - MIT license.
+- `hmh check-credentials`: checks the email and password for hidden
+  characters (trailing spaces, non-breaking or zero-width spaces, control
+  characters) without contacting Arlo. `hmh check` runs the same check
+  first and refuses to sign in if it fails, to avoid Arlo lock-outs.
+  `skip_password_check` in `[arlo]` turns the password check off.
+- Clear explanation when Arlo rejects the sign-in (Arlo error 9015), in
+  place of pyaarlo's raw `error in new response=...` log lines.
+
+### Fixed
+- Setup docs and README now set passwords with single quotes; double quotes
+  let PowerShell silently alter passwords containing `$` or backticks.
+- Passwords no longer appear if the settings object is ever printed.

@@ -43,7 +43,18 @@ Create your config file and set your Arlo password for this terminal:
 mkdir $HOME\.home-media-hub
 copy config.example.toml $HOME\.home-media-hub\config.toml
 notepad $HOME\.home-media-hub\config.toml
-$env:HMH_ARLO_PASSWORD = "your-arlo-password"
+$env:HMH_ARLO_PASSWORD = 'your-arlo-password'
+```
+
+Use **single quotes** around the password. In PowerShell, double quotes treat
+`$` and the backtick (`` ` ``) as special characters, which silently changes
+some passwords.
+
+Check the email and password for hidden characters (this does not contact
+Arlo, and never prints the password):
+
+```powershell
+hmh check-credentials
 ```
 
 Run a check (the first run asks for Arlo's two-factor code):
@@ -78,8 +89,10 @@ checks with Windows Task Scheduler, is in [docs/arlo-setup.md](docs/arlo-setup.m
 | `hmh check --no-record` | Same, but don't save to history. |
 | `hmh history [--device NAME] [--days N]` | Show stored readings (default: last 7 days). |
 | `hmh dump-status` | Print raw status fields as JSON (media links and secrets removed). |
+| `hmh check-credentials` | Check the email and password for hidden characters, without contacting Arlo. |
 
 `hmh check` exit codes: `0` healthy, `1` warnings, `2` critical, `3` error.
+`hmh check-credentials` exits `0` if the credentials look fine and `3` if not.
 
 ## Development
 

@@ -20,18 +20,43 @@ The password is never stored in the config file. For a one-off test in the
 current terminal:
 
 ```powershell
-$env:HMH_ARLO_PASSWORD = "your-arlo-password"
+$env:HMH_ARLO_PASSWORD = 'your-arlo-password'
 ```
+
+> **Use single quotes (`'...'`), not double quotes.** Inside double quotes,
+> PowerShell treats `$` and the backtick (`` ` ``) as special characters, so a
+> password like `Sun$hine99` silently becomes `Sun99`. Single quotes keep
+> every character exactly as typed. If your password contains a single quote,
+> type it twice: `'it''s-a-secret'`.
 
 To make it permanent for your Windows user (needed for scheduled runs):
 
 ```powershell
-setx HMH_ARLO_PASSWORD "your-arlo-password"
+setx HMH_ARLO_PASSWORD 'your-arlo-password'
 ```
 
 `setx` stores the value as plain text in your Windows user profile. Only your
-account (and administrators) can read it. Open a new terminal afterwards.
+account (and administrators) can read it. It only takes effect in **new**
+terminals, so open a new one afterwards.
 (Storing it in Windows Credential Manager instead is a possible future improvement.)
+
+### Check your credentials before the first sign-in
+
+```powershell
+hmh check-credentials
+```
+
+This checks the email and password **on your PC only, without contacting
+Arlo**, and never prints the password. It shows the password's length (so you
+can compare it with what you expect) and flags hidden characters, such as a
+trailing space or a non-breaking space picked up when copying from a password
+manager or web page.
+
+`hmh check` runs the same check automatically and refuses to sign in if it
+finds a problem. That matters because pyaarlo retries a rejected sign-in up to
+3 times per run, and repeated failures can temporarily lock your Arlo account.
+If a flagged character really is part of your password, add
+`skip_password_check = true` to the `[arlo]` section of your config.
 
 ## 3. First run: two-factor sign-in
 
@@ -65,7 +90,7 @@ code. To handle this, pyaarlo can read the code from a mailbox over IMAP:
 4. Store the mailbox password:
 
    ```powershell
-   setx HMH_TFA_PASSWORD "mailbox-app-password"
+   setx HMH_TFA_PASSWORD 'mailbox-app-password'
    ```
 
 ## 5. Schedule hourly checks
@@ -109,5 +134,7 @@ links and secrets removed, but review it yourself before sharing it.
 |---|---|
 | `Config file not found` | Create `~/.home-media-hub/config.toml` (step 1) or pass `--config PATH`. |
 | `Set the HMH_ARLO_PASSWORD environment variable` | Step 2; open a new terminal after `setx`. |
-| `Arlo sign-in failed` | Check username/password; delete `~/.home-media-hub/arlo-session/` to force a fresh sign-in. |
+| `Sign-in was NOT attempted because the credentials look wrong` | Retype the password by hand inside single quotes (step 2), then run `hmh check-credentials`. |
+| `Arlo rejected the sign-in (Arlo error 9015 ...)` | Arlo didn't accept the email/password pair. Check `username` matches your arlo.com email exactly, run `hmh check-credentials`, and make sure the password was set with single quotes. Wait a while between attempts to avoid a lock-out. |
+| `Arlo sign-in failed` | Check username, password and 2FA settings; delete `~/.home-media-hub/arlo-session/` to force a fresh sign-in. |
 | `Installed pyaarlo has no ...` | pyaarlo changed; reinstall with `pip install -e .` to get the pinned version. |
