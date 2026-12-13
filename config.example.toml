@@ -40,3 +40,15 @@ days_left_warning = 3
 [storage]
 # Where history (SQLite) and the Arlo session cache are kept.
 data_dir = "~/.home-media-hub"
+
+[clips]
+# Optional: collect recordings from the SmartHub's USB stick.
+# Set both folders, or leave both out. Use SINGLE quotes for Windows paths
+# so the backslashes are kept as they are. See docs/clips-and-gui.md.
+# source = '\\router\usb\arlo'
+# destination = 'D:\Arlo clips'
+
+[web]
+# The browser GUI (hmh web). 127.0.0.1 means only this PC can open it.
+host = "127.0.0.1"
+port = 8080

@@ -6,7 +6,8 @@
   SmartHub with local USB storage, no subscription).
 - Keep everything on the home PC: no paid services, no third-party servers
   besides Arlo's own.
-- Never touch recordings.
+- Never touch recordings in Arlo's cloud. Clips are only ever copied from
+  the user's own USB stick, which is treated as read-only.
 
 ## Why Arlo's cloud is involved at all
 
@@ -29,6 +30,9 @@ so it reads status from the same place. Recordings stay on the USB key.
      (rules)     (SQLite)     (text)
           \          |          /
            +-------- cli.py ---+
+                         |
+  USB stick --> clips.py +--> web/ (browser GUI)
+  (read-only)
 ```
 
 - **models.py** holds plain dataclasses with no Arlo code, so everything
@@ -38,6 +42,10 @@ so it reads status from the same place. Recordings stay on the USB key.
 - **health.py** contains pure rules (input readings, output issues).
 - **history.py** stores readings in SQLite, in UTC.
 - **cli.py** connects the pieces and maps the result to an exit code.
+- **clips.py** copies clips from a folder (the USB stick) into the
+  destination. It has no Arlo code at all.
+- **web/** is a small Flask app served by Waitress. It reads the history
+  database and the clip folders; it never signs in to Arlo.
 
 ## How "status only" is enforced
 
@@ -83,6 +91,7 @@ as healthy.
 | Device status between runs | Not kept by pyaarlo (`save_state=False`), so every run reports fresh values. Only our own history database keeps past readings. |
 | Readings history | `~/.home-media-hub/history.sqlite3` |
 | Config (no secrets) | `~/.home-media-hub/config.toml` |
+| Collected clips | The `[clips] destination` folder you choose. The source is only read. |
 
 `hmh dump-status` removes any field whose name suggests a media link or a
 secret (`url`, `image`, `video`, `token`, `auth`, ...) before printing.
@@ -121,6 +130,35 @@ the effect of changing a camera's Power Management setting on its drain can
 be compared before and after. Databases from 0.1.0 gain these columns
 automatically on first open; existing readings are kept.
 
+## Clip collection
+
+The importer works on any folder, so it doesn't care whether the stick is in
+the PC or shared by the router. Each clip goes to
+`destination/<camera>/<YYYY-MM-DD>/<file>`:
+
+- The camera is found by looking for a known serial number (from history)
+  in the clip's path. Same-named cameras are kept apart with the end of
+  their serial (`es2 (D3A59)`); `models.distinct_names` is shared with the
+  report and dashboard so the names always match.
+- The day comes from a `YYYYMMDD` folder in the path, else the file's
+  modified time.
+- Copies are written to `*.partial` and renamed when complete, so a crash
+  can't leave a truncated clip that looks finished. Same name and size
+  means "already collected"; a different clip with the same name gets a
+  numbered name.
+
+## Browser GUI
+
+- Flask with Jinja2 templates (HTML is escaped automatically), served by
+  Waitress, a production-quality pure-Python server that runs on Windows.
+- Binds to `127.0.0.1` by default; there is no sign-in, so the docs warn
+  before exposing it to the network.
+- POST requests from other websites are refused (Origin/Referer check), and
+  every response sets `X-Frame-Options: DENY`, `nosniff` and a
+  `default-src 'self'` Content Security Policy. No external resources are
+  loaded.
+- Only one import runs at a time (a lock); a second click gets a message.
+
 ## Open questions
 
 - **Power mode names:** which `powerSaveMode` number (1/2/3) matches which
@@ -128,3 +166,6 @@ automatically on first open; existing readings are kept.
   number until confirmed on real hardware.
 - **USB storage status:** which raw field (if any) reports the SmartHub's USB
   usage? To answer it, run `hmh dump-status` against the real hub.
+- **Stick folder layout:** the camera and day rules assume the serial number
+  and a `YYYYMMDD` folder appear in each clip's path. To be confirmed against
+  a real stick.

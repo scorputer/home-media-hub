@@ -6,9 +6,10 @@ A local-first home media hub that runs on an always-on Windows PC.
 
 | Part | Status | What it does |
 |---|---|---|
-| **Arlo health checker** | Phase 1 (this release) | Checks battery, charging, signal and online status for every Arlo camera and the SmartHub, keeps a history, and reports problems. |
+| **Arlo health checker** | Available | Checks battery, charging, signal and online status for every Arlo camera and the SmartHub, keeps a history, and reports problems. |
+| **Clip collector** | Available | Copies MP4 recordings from the SmartHub's USB stick (or a share of it) into a folder, sorted by camera and day. |
+| **Browser GUI** | Available | A local web page showing device health and collected clips, with an import button. Playing clips in the browser is planned. |
 | Alerts | Phase 2 (planned) | Windows notifications and/or email when something needs attention. |
-| Local dashboard | Phase 3 (planned) | A web page on your home network showing device health and battery trends. |
 | DVD library | Phase 4 (planned) | Setup guide and helper scripts for MakeMKV, HandBrake and Jellyfin (Fire TV app). |
 
 ## Design principles
@@ -18,8 +19,9 @@ A local-first home media hub that runs on an always-on Windows PC.
    downloads or streams recordings or snapshots. This is enforced in code
    *and* by an automated test that fails the build if media features are
    ever used. See [docs/design.md](docs/design.md).
-2. **Your data stays on your PC.** History is kept in a local SQLite file.
-   No paid services, no third-party servers besides Arlo's own.
+2. **Your data stays on your PC.** History is kept in a local SQLite file,
+   clips are copied from your own USB stick, and the GUI is served by your
+   own PC. No paid services, no third-party servers besides Arlo's own.
 3. **Unknown means unknown.** If Arlo doesn't report a value, the checker
    says so instead of guessing.
 4. **Every change is tested.** Unit tests run in GitHub Actions on Windows
@@ -89,6 +91,18 @@ Arlo app, as Arlo's number.
 Full setup, including unattended two-factor sign-in and scheduling hourly
 checks with Windows Task Scheduler, is in [docs/arlo-setup.md](docs/arlo-setup.md).
 
+### Clips and the GUI
+
+Add a `[clips]` section to your config naming the USB stick's folder and
+where copies should go, then:
+
+```powershell
+hmh import-clips      # copy new clips, sorted by camera and day
+hmh web --open        # open the GUI at http://127.0.0.1:8080/
+```
+
+Setup details are in [docs/clips-and-gui.md](docs/clips-and-gui.md).
+
 ## Commands
 
 | Command | What it does |
@@ -98,9 +112,12 @@ checks with Windows Task Scheduler, is in [docs/arlo-setup.md](docs/arlo-setup.m
 | `hmh history [--device NAME] [--days N]` | Show stored readings (default: last 7 days). |
 | `hmh dump-status` | Print raw status fields as JSON (media links and secrets removed). |
 | `hmh check-credentials` | Check the email and password for hidden characters, without contacting Arlo. |
+| `hmh import-clips` | Copy new clips from the `[clips]` source into the destination. Never changes the source. |
+| `hmh web [--open]` | Start the browser GUI (Ctrl+C to stop); `--open` also opens your browser. |
 
 `hmh check` exit codes: `0` healthy, `1` warnings, `2` critical, `3` error.
 `hmh check-credentials` exits `0` if the credentials look fine and `3` if not.
+`hmh import-clips` exits `0` if every clip copied and `3` if any failed.
 
 ## Development
 
@@ -119,7 +136,10 @@ src/home_media_hub/
     models.py         Plain data types (DeviceStatus, HealthIssue, ...)
     health.py         Rules that turn readings into issues
     history.py        SQLite history store
+    drain.py          Battery drain estimates from history
     report.py         Plain-text report formatting
+    clips.py          Copies clips from the USB stick (never reads Arlo)
+    web/              The browser GUI (Flask app, templates, CSS)
     cli.py            The `hmh` command
 tests/                Unit tests (run in GitHub Actions)
 docs/                 Design notes and setup guides
