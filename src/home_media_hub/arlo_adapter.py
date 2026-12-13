@@ -1,0 +1,326 @@
+"""The ONLY module in this project that talks to Arlo.
+
+What this module does
+---------------------
+It signs in to Arlo (the same way the Arlo phone app does) and reads small
+*status* values for each device: battery level, charging state, signal
+strength and whether the device is online. It then converts them into our
+own :class:`~home_media_hub.models.DeviceStatus` objects.
+
+What this module deliberately does NOT do
+-----------------------------------------
+It never lists, downloads or streams recordings or snapshots. Out of the
+box, pyaarlo fetches the recording list and each camera's latest thumbnail
+when it connects. We switch both of those off (see ``_StatusOnlyArlo`` and
+``_NullMediaLibrary`` below), and a unit test
+(``tests/test_no_media_access.py``) fails the build if media features are
+ever used anywhere in ``src/``.
+
+Why one "adapter" module?
+-------------------------
+pyaarlo uses an unofficial Arlo API that can change without notice. By
+keeping every pyaarlo call in this one file, a future Arlo change means
+fixing one file, and the rest of the project can be tested with fakes.
+"""
+
+import importlib
+from pathlib import Path
+
+from home_media_hub.config import ARLO_PASSWORD_ENV, ConfigError
+from home_media_hub.models import DeviceKind, DeviceStatus
+
+# Raw-attribute names that might point at recordings, images or secrets.
+# ``raw_attributes()`` drops any key containing one of these words so the
+# diagnostic dump never shows media links or tokens.
+_SENSITIVE_KEY_WORDS = (
+    "url", "image", "video", "snapshot", "thumbnail", "media",
+    "token", "presigned", "password", "secret", "auth",
+)
+
+
+class ArloError(Exception):
+    """Base class for errors raised while talking to Arlo."""
+
+
+class ArloConnectionError(ArloError):
+    """Raised when we cannot sign in to, or reach, Arlo."""
+
+
+class ArloCompatibilityError(ArloError):
+    """Raised when the installed pyaarlo is not the shape we expect."""
+
+
+class _NullMediaLibrary:
+    """A do-nothing stand-in for pyaarlo's media library.
+
+    pyaarlo normally creates an ``ArloMediaLibrary`` that asks Arlo for the
+    list of recordings. We swap this class in instead, so every request for
+    media quietly returns "nothing" without any network traffic.
+    """
+
+    def __init__(self, arlo=None):
+        # pyaarlo passes itself in; we have no use for it.
+        self._arlo = arlo
+
+    def load(self):
+        """Pretend to load the recording list (does nothing)."""
+
+    def update(self):
+        """Pretend to refresh the recording list (does nothing)."""
+
+    def queue_update(self, cb=None):
+        """Ignore requests to refresh the library later."""
+
+    def stop(self):
+        """Nothing to shut down."""
+
+    def snapshot_for(self, camera):
+        """There are never any snapshots."""
+        return None
+
+    def videos_for(self, camera):
+        """There are never any videos: (count, list)."""
+        return 0, []
+
+    @property
+    def videos(self):
+        """Empty recording list."""
+        return []
+
+    @property
+    def count(self):
+        """Zero recordings."""
+        return 0
+
+    def debug(self, msg):
+        """Swallow debug messages."""
+
+    def vdebug(self, msg):
+        """Swallow verbose debug messages."""
+
+
+def _make_status_only_class(base_class):
+    """Return a subclass of pyaarlo's ``PyArlo`` with media refreshes disabled.
+
+    pyaarlo calls these two methods while it starts up (and again each day)
+    to fetch recordings and camera thumbnails. Overriding them with methods
+    that do nothing is how we keep the connection status-only.
+    """
+
+    class _StatusOnlyArlo(base_class):
+        def _refresh_camera_media(self, wait=False):
+            return None
+
+        def _refresh_camera_thumbnails(self, wait=False):
+            return None
+
+    return _StatusOnlyArlo
+
+
+def _to_int(value):
+    """Convert ``value`` to an int, or return None if that is not possible.
+
+    Arlo sometimes sends numbers as strings ("85") and sometimes leaves a
+    field out entirely. Both cases are handled here in one place.
+    """
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _to_online(connection_state):
+    """Map Arlo's ``connectionState`` text to True/False/None."""
+    if connection_state is None:
+        return None
+    state = str(connection_state).lower()
+    if state == "available":
+        return True
+    if state == "unavailable":
+        return False
+    return None  # Anything else (e.g. "unknown") is not a clear answer.
+
+
+def _to_charging(charging_state):
+    """Map Arlo's ``chargingState`` text ("on"/"off") to True/False/None."""
+    if charging_state is None:
+        return None
+    return str(charging_state).lower() == "on"
+
+
+def device_to_status(device, kind):
+    """Convert one pyaarlo device object into a :class:`DeviceStatus`.
+
+    We read values with ``device.attribute(key)`` rather than pyaarlo's
+    convenience properties on purpose: properties such as
+    ``battery_level`` return a made-up default (100%) when Arlo has not
+    reported a value, which would hide a real problem. ``attribute()``
+    returns ``None`` instead, which we keep as "unknown".
+    """
+    battery_tech = device.attribute("batteryTech")
+    # pyaarlo uses the *string* "None" to mean "this device has no battery".
+    has_battery = battery_tech not in (None, "None")
+    battery = _to_int(device.attribute("batteryLevel"))
+    return DeviceStatus(
+        device_id=str(device.device_id),
+        name=str(device.name),
+        kind=kind,
+        model=device.model_id,
+        # Some devices report a level without a battery type; trust the level.
+        has_battery=has_battery or battery is not None,
+        battery_percent=battery,
+        is_charging=_to_charging(device.attribute("chargingState")),
+        signal_bars=_to_int(device.attribute("signalStrength")),
+        online=_to_online(device.attribute("connectionState")),
+    )
+
+
+def _is_safe_key(key):
+    """True if a raw attribute key is safe to show in a diagnostic dump."""
+    lowered = str(key).lower()
+    return not any(word in lowered for word in _SENSITIVE_KEY_WORDS)
+
+
+def _filter_attributes(value):
+    """Recursively drop sensitive keys from nested dicts/lists."""
+    if isinstance(value, dict):
+        return {k: _filter_attributes(v) for k, v in value.items() if _is_safe_key(k)}
+    if isinstance(value, list):
+        return [_filter_attributes(item) for item in value]
+    return value
+
+
+class ArloStatusSource:
+    """Reads device status from Arlo. Use it as a context manager::
+
+        with ArloStatusSource(config) as source:
+            statuses = source.fetch()
+
+    The ``with`` block guarantees the connection is closed afterwards, even
+    if an error happens part-way through.
+
+    :param config: A :class:`~home_media_hub.config.Config`.
+    :param pyaarlo_module: For tests only. A stand-in for the ``pyaarlo``
+        package so the tests never touch the real Arlo servers.
+    """
+
+    def __init__(self, config, pyaarlo_module=None):
+        self._config = config
+        self._module = pyaarlo_module
+        self._arlo = None  # Set by connect(); None means "not connected".
+
+    # -- context manager support -------------------------------------------------
+
+    def __enter__(self):
+        self.connect()
+        return self
+
+    def __exit__(self, exc_type, exc, traceback):
+        self.close()
+        return False  # Never swallow exceptions.
+
+    # -- connection ---------------------------------------------------------------
+
+    def _pyaarlo_kwargs(self):
+        """Build the keyword arguments pyaarlo's constructor expects."""
+        arlo = self._config.arlo
+        if not arlo.password:
+            raise ConfigError(f"Set the {ARLO_PASSWORD_ENV} environment variable.")
+        state_dir = Path(self._config.arlo_state_dir)
+        state_dir.mkdir(parents=True, exist_ok=True)
+        kwargs = {
+            "username": arlo.username,
+            "password": arlo.password,
+            "tfa_source": arlo.tfa_source,
+            "tfa_type": arlo.tfa_type.upper(),  # pyaarlo expects "EMAIL"/"SMS".
+            "storage_dir": str(state_dir),       # Session cache, not media.
+            "save_session": True,                # Reuse sign-in between runs.
+            "synchronous_mode": True,            # Finish start-up before returning.
+            "wait_for_initial_setup": True,
+            # Belt-and-braces media settings, in addition to the overrides:
+            "library_days": 0,                   # Ask for no recording history.
+            "save_media_to": "",                 # Never save media to disk.
+        }
+        if arlo.tfa_source == "imap":
+            kwargs["tfa_host"] = arlo.tfa_host
+            kwargs["tfa_username"] = arlo.tfa_username
+            kwargs["tfa_password"] = arlo.tfa_password
+        return kwargs
+
+    def connect(self):
+        """Sign in to Arlo and load the current device list.
+
+        :raises ArloCompatibilityError: if pyaarlo has changed shape.
+        :raises ArloConnectionError: if Arlo could not be reached or sign-in failed.
+        """
+        module = self._module or importlib.import_module("pyaarlo")
+        for name in ("PyArlo", "ArloMediaLibrary"):
+            if not hasattr(module, name):
+                raise ArloCompatibilityError(
+                    f"Installed pyaarlo has no '{name}'. Check the version pin in pyproject.toml."
+                )
+        client_class = _make_status_only_class(module.PyArlo)
+        kwargs = self._pyaarlo_kwargs()
+
+        # pyaarlo builds its media library from the module-level name
+        # ``ArloMediaLibrary`` during __init__. We swap in our null version
+        # just for the duration of construction, then always put the real
+        # one back (``finally``) so nothing else in the process is affected.
+        original_library = module.ArloMediaLibrary
+        module.ArloMediaLibrary = _NullMediaLibrary
+        try:
+            client = client_class(**kwargs)
+        except Exception as exc:  # pyaarlo raises a variety of exception types.
+            raise ArloConnectionError(f"Could not connect to Arlo: {exc}") from exc
+        finally:
+            module.ArloMediaLibrary = original_library
+
+        if not getattr(client, "is_connected", False):
+            client.stop(logout=False)
+            raise ArloConnectionError("Arlo sign-in failed. Check username, password and 2FA.")
+        self._arlo = client
+
+    def close(self):
+        """Disconnect. Safe to call more than once."""
+        if self._arlo is not None:
+            # logout=False keeps the saved session so the next run can skip 2FA.
+            self._arlo.stop(logout=False)
+            self._arlo = None
+
+    def _require_connection(self):
+        if self._arlo is None:
+            raise ArloConnectionError("Not connected. Call connect() or use 'with'.")
+        return self._arlo
+
+    # -- reading status -----------------------------------------------------------
+
+    def _devices(self):
+        """Yield (device, kind) pairs for every device we report on."""
+        arlo = self._require_connection()
+        for device in arlo.base_stations:
+            yield device, DeviceKind.BASE_STATION
+        for device in arlo.cameras:
+            yield device, DeviceKind.CAMERA
+        for device in arlo.doorbells:
+            yield device, DeviceKind.DOORBELL
+
+    def fetch(self):
+        """Return a list of :class:`DeviceStatus`, one per device."""
+        return [device_to_status(device, kind) for device, kind in self._devices()]
+
+    def raw_attributes(self):
+        """Return each device's raw (non-media, non-secret) attributes.
+
+        Used by ``hmh dump-status`` to discover fields Arlo reports that we
+        do not read yet, such as the SmartHub's USB storage status.
+        """
+        result = {}
+        for device, kind in self._devices():
+            # ``_attrs`` is pyaarlo's private copy of what Arlo sent. Reading it
+            # is acceptable here because this is the one module allowed to
+            # depend on pyaarlo internals.
+            raw = getattr(device, "_attrs", {}) or {}
+            result[f"{kind.value}:{device.name}"] = _filter_attributes(raw)
+        return result
