@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]  # 77+ understands the SPDX "license" field.
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "home-media-hub"
+version = "0.1.0"
+description = "Local-first home media hub: Arlo camera health monitoring and DVD library tooling."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+dependencies = [
+    # Unofficial Arlo client. Pinned to a minor range because the adapter
+    # relies on a small amount of its internal structure (see docs/design.md).
+    "pyaarlo>=0.8.0.27,<0.9",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "pytest-cov>=5",
+    "flake8>=7",
+]
+
+[project.scripts]
+hmh = "home_media_hub.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.coverage.run]
+source = ["home_media_hub"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+fail_under = 90

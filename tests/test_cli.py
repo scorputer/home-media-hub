@@ -1,0 +1,168 @@
+"""Tests for the ``hmh`` command line, using a fake Arlo source."""
+
+import io
+import json
+
+import pytest
+
+from conftest import make_status
+from home_media_hub import __version__
+from home_media_hub.arlo_adapter import ArloConnectionError
+from home_media_hub.cli import EXIT_CRITICAL, EXIT_ERROR, EXIT_OK, EXIT_WARNING, main
+from home_media_hub.history import HistoryStore
+
+
+class FakeSource:
+    """Stands in for ArloStatusSource; returns canned readings."""
+
+    def __init__(self, statuses=(), raw=None, error=None):
+        self.statuses = list(statuses)
+        self.raw = raw or {}
+        self.error = error
+        self.closed = False
+
+    # ``main`` calls ``source_factory(config)``; making the instance callable
+    # lets one object play both the factory and the source.
+    def __call__(self, config):
+        return self
+
+    def __enter__(self):
+        if self.error:
+            raise self.error
+        return self
+
+    def __exit__(self, *exc_info):
+        self.closed = True
+        return False
+
+    def fetch(self):
+        return self.statuses
+
+    def raw_attributes(self):
+        return self.raw
+
+
+@pytest.fixture
+def config_file(tmp_path, monkeypatch):
+    """Write a minimal config file pointing at a temporary data folder."""
+    data_dir = tmp_path / "data"
+    path = tmp_path / "config.toml"
+    # TOML strings need forward slashes (or escaped backslashes) on Windows.
+    path.write_text(
+        f'[arlo]\nusername = "u@example.com"\n\n[storage]\ndata_dir = "{data_dir.as_posix()}"\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("HMH_ARLO_PASSWORD", "secret")
+    return path, data_dir
+
+
+def run(argv, source=None):
+    """Run the CLI, returning (exit_code, stdout_text, stderr_text)."""
+    out, err = io.StringIO(), io.StringIO()
+    code = main(argv, source_factory=source or FakeSource(), out=out, err=err)
+    return code, out.getvalue(), err.getvalue()
+
+
+@pytest.mark.parametrize("statuses, expected_code", [
+    ([make_status()], EXIT_OK),
+    ([make_status(battery_percent=25)], EXIT_WARNING),
+    ([make_status(online=False)], EXIT_CRITICAL),
+])
+def test_check_exit_codes(config_file, statuses, expected_code):
+    path, _ = config_file
+    code, out, _ = run(["--config", str(path), "check"], FakeSource(statuses))
+    assert code == expected_code
+    assert out.startswith("Arlo health check:")
+
+
+def test_check_records_history_and_closes_source(config_file):
+    path, data_dir = config_file
+    source = FakeSource([make_status()])
+    run(["--config", str(path), "check"], source)
+    assert source.closed
+    with HistoryStore(data_dir / "history.sqlite3") as store:
+        assert len(store.readings()) == 1
+
+
+def test_check_no_record_skips_history(config_file):
+    path, data_dir = config_file
+    run(["--config", str(path), "check", "--no-record"], FakeSource([make_status()]))
+    assert not (data_dir / "history.sqlite3").exists()
+
+
+def test_history_command_lists_readings(config_file):
+    path, _ = config_file
+    run(["--config", str(path), "check"], FakeSource([make_status(battery_percent=42)]))
+    code, out, _ = run(["--config", str(path), "history", "--device", "front door"])
+    assert code == EXIT_OK
+    assert "Front Door" in out and "42%" in out
+
+
+def test_history_rejects_non_positive_days(config_file):
+    path, _ = config_file
+    code, _, err = run(["--config", str(path), "history", "--days", "0"])
+    assert code == EXIT_ERROR
+    assert "--days" in err
+
+
+def test_dump_status_prints_json(config_file):
+    path, _ = config_file
+    raw = {"camera:Driveway": {"batteryLevel": 64}}
+    code, out, _ = run(["--config", str(path), "dump-status"], FakeSource(raw=raw))
+    assert code == EXIT_OK
+    assert json.loads(out) == raw
+
+
+def test_missing_config_is_a_friendly_error(tmp_path):
+    code, out, err = run(["--config", str(tmp_path / "missing.toml"), "check"])
+    assert code == EXIT_ERROR
+    assert out == ""
+    assert err.startswith("Error: Config file not found")
+
+
+def test_arlo_errors_are_reported_without_traceback(config_file):
+    path, _ = config_file
+    source = FakeSource(error=ArloConnectionError("Arlo sign-in failed."))
+    code, _, err = run(["--config", str(path), "check"], source)
+    assert code == EXIT_ERROR
+    assert err.strip() == "Error: Arlo sign-in failed."
+
+
+def test_version_flag(capsys):
+    with pytest.raises(SystemExit) as exit_info:
+        main(["--version"])
+    assert exit_info.value.code == 0
+    assert __version__ in capsys.readouterr().out
+
+
+def test_a_command_is_required(capsys):
+    with pytest.raises(SystemExit) as exit_info:
+        main([])
+    assert exit_info.value.code == 2  # argparse's standard usage-error code.
+
+
+def test_check_credentials_ok_never_contacts_arlo_or_prints_password(config_file):
+    path, _ = config_file
+    source = FakeSource(error=AssertionError("Arlo must not be contacted"))
+    code, out, _ = run(["--config", str(path), "check-credentials"], source)
+    assert code == EXIT_OK
+    assert "Username: u@example.com" in out
+    assert "Password: set (6 characters)" in out
+    assert "No hidden or unusual characters found." in out
+    assert "secret" not in out
+
+
+def test_check_credentials_reports_hidden_characters(config_file, monkeypatch):
+    path, _ = config_file
+    monkeypatch.setenv("HMH_ARLO_PASSWORD", "secret​")
+    code, out, _ = run(["--config", str(path), "check-credentials"])
+    assert code == EXIT_ERROR
+    assert "PROBLEM: Password contains an invisible character: U+200B" in out
+
+
+def test_check_credentials_when_password_not_set(config_file, monkeypatch):
+    path, _ = config_file
+    monkeypatch.delenv("HMH_ARLO_PASSWORD")
+    code, out, _ = run(["--config", str(path), "check-credentials"])
+    assert code == EXIT_ERROR
+    assert "Password: NOT SET" in out

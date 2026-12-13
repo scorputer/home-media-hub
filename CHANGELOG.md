@@ -1,0 +1,48 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
+uses [Semantic Versioning](https://semver.org/).
+
+## [0.1.0] - Unreleased
+
+### Added
+- Phase 1: Arlo health checker.
+  - `hmh check`: reads battery, charging, signal and online status for the
+    SmartHub, cameras and doorbells; prints a report; exits 0/1/2/3.
+  - `hmh history`: shows stored readings from a local SQLite database.
+  - `hmh dump-status`: prints raw status fields with media links and
+    secrets removed, to help discover the USB storage field.
+  - Status-only Arlo adapter: media library and thumbnail fetching disabled,
+    enforced by a static guard-rail test and pyaarlo contract tests.
+  - TOML configuration with validated thresholds; passwords from
+    environment variables.
+- GitHub Actions CI: flake8 plus pytest with a 90% coverage minimum, on
+  Windows and Linux, Python 3.11 and 3.13.
+- Documentation: README, design notes and Arlo setup guide.
+- MIT license.
+- `hmh check-credentials`: checks the email and password for hidden
+  characters (trailing spaces, non-breaking or zero-width spaces, control
+  characters) without contacting Arlo. `hmh check` runs the same check
+  first and refuses to sign in if it fails, to avoid Arlo lock-outs.
+  `skip_password_check` in `[arlo]` turns the password check off.
+- `hmh dump-status` now shows each device's live status values (e.g.
+  charging and charger details) as well as the sign-in device list, and
+  labels devices with their serial number so same-named cameras stay apart.
+- Clear explanation when Arlo rejects the sign-in (Arlo error 9015), in
+  place of pyaarlo's raw `error in new response=...` log lines.
+
+### Fixed
+- Readings could be stale: pyaarlo saved every device's last status to
+  `aarlo.pickle` and reloaded it at the next start, so a run could report
+  the previous run's numbers (and skip waiting for fresh ones). The status
+  cache is now disabled and any old cache file is deleted; the sign-in
+  session cache is kept.
+- Cameras on a SmartHub showed as "mains" with no status, and the report
+  said "OK". The hub sends camera status a few seconds after sign-in; the
+  checker now waits for it (up to 30 seconds). Cameras are no longer
+  assumed mains-powered when Arlo has not said so, and a camera that sends
+  no status at all is reported as a warning.
+- Setup docs and README now set passwords with single quotes; double quotes
+  let PowerShell silently alter passwords containing `$` or backticks.
+- Passwords no longer appear if the settings object is ever printed.
