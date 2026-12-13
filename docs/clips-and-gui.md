@@ -2,26 +2,34 @@
 
 This guide covers two things added in 0.3.0:
 
-- **Collecting clips:** copying the MP4 recordings from the SmartHub's USB
-  stick into a folder of your choice, sorted by camera and then by day.
+- **The clip repo:** copying the MP4 recordings from the SmartHub's USB
+  stick into one flat folder of your choice, the *repo*.
 - **The browser GUI:** a small web page, served by your own PC, showing
-  camera health and your collected clips, with an "Import new clips" button.
+  camera health and letting you search the repo by camera and date/time,
+  with an "Import new clips" button.
 
 Neither one talks to Arlo. Clips are read from the USB stick through a
 network share (or any folder), never from Arlo's cloud.
 
-## 1. Make the USB stick's files reachable
-
-The importer reads clips from an ordinary folder. Two common set-ups:
-
-- **Router USB share:** the stick is plugged into the router's USB port and
-  shared on the network, for example as `\\router\usb`.
-- **Stick plugged into the PC:** for example `E:\Arlo`.
+## 1. Find the stick's `Arlo` folder
 
 The SmartHub keeps its recordings in an `Arlo` folder on the stick, split
-into numbered folders (`000000`, `000001`, ...). Each clip's file name
-includes the ID of the camera that recorded it. Point `source` at the
-`Arlo` folder: the importer looks through all the numbered folders.
+into numbered folders: `000000`, `000001`, `000002` and so on. Each file
+name says which camera recorded the clip and when:
+
+```text
+AB63367JD3A59_00000a1a_20261031_203141.mp4
+^ camera ID   ^ counter ^ date   ^ time (20:31:41)
+  (serial)
+```
+
+The importer reads from an ordinary folder, so the stick can be reached
+however suits you:
+
+- **Router USB share:** the stick is plugged into the router's USB port and
+  shared on the network, for example `\\router\usb\Arlo`.
+- **Stick plugged into the PC:** for example `E:\Arlo`.
+- **A test folder** with a few clips copied into it, for example `C:\test1`.
 
 Open the folder in File Explorer first and check you can play a clip.
 
@@ -36,10 +44,10 @@ Open your config file (`notepad $HOME\.home-media-hub\config.toml`) and add:
 
 ```toml
 [clips]
-# Where Arlo's recordings are (the USB stick, or a share of it).
-source = '\\router\usb\Arlo'
-# Where collected copies go. Created if missing.
-destination = 'D:\Arlo clips'
+# The stick's Arlo folder (the importer looks in all its numbered folders).
+stick = '\\router\usb\Arlo'
+# The clip repo: one flat folder that all clips are copied into.
+repo = 'D:\Arlo clips'
 ```
 
 Use **single quotes** for Windows paths. In TOML, single-quoted strings
@@ -48,7 +56,9 @@ are. (Double-quoted strings would need every backslash doubled.)
 
 Both folders must be set, or neither, and one may not be inside the other.
 
-## 3. Import clips from the command line
+## 3. Import clips
+
+From the GUI, press **Import new clips**, or from the command line:
 
 ```powershell
 hmh import-clips
@@ -57,39 +67,27 @@ hmh import-clips
 Example output:
 
 ```text
-Copied 12 new clip(s), skipped 40 already collected.
+Copied 12 new clip(s) to the repo, skipped 40 already there.
 ```
+
+Every clip from every numbered folder is copied into the repo **with its
+original name**, all side by side: no sub-folders. Because each name holds
+the camera and the recording time, nothing is lost by flattening.
 
 Running it again only copies clips that are new. The exit code is `0` when
 everything copied and `3` if any clip failed (each failure is listed with a
 `FAILED:` line), so it can be scheduled like `hmh check`.
-
-### How clips are sorted
-
-Collected clips are laid out as `destination\<camera>\<YYYY-MM-DD>\<file>`:
-
-- **Camera:** the camera ID in each clip's file name (its serial number)
-  picks the camera folder, named after the camera. The names
-  come from `hmh check` history, so run at least one check first. Clips that
-  can't be matched go in `unknown-camera`.
-- **Two cameras with the same name** (for example two called `es2`) get the
-  end of their serial number added: `es2 (D3A59)` and `es2 (D00D9)`. The
-  dashboard uses the same names.
-- **Day:** the recording date in the file name. The hub names clips like
-  `AB63367JD3A59_00000a1a_20261031_203141.mp4`: camera ID, a counter, then
-  the date (`20261031`) and time (`20:31:41`). If a file name has no date,
-  a folder named like `20261212` is used, and failing that the date the
-  file was last modified. Copies keep the original modified time.
 
 ### How copying is kept safe
 
 - Each clip is first copied to a file ending in `.partial`, then renamed once
   the copy is complete. An interrupted import never leaves a half-copied clip
   that looks finished, and the next import tries again.
-- A clip already collected (same name and size) is skipped. A *different*
-  clip with the same name gets a numbered name such as `clip-1.mp4`.
+- A clip already in the repo (same name and size) is skipped. A *different*
+  clip with the same name is kept too, as `<name>-1.mp4`.
+- Copies keep the original file's modified time.
 
-## 4. Open the GUI
+## 4. Open the GUI and search
 
 ```powershell
 hmh web --open
@@ -101,11 +99,33 @@ This starts the web server and opens your browser at
 - **Cameras** shows the latest reading for every device, the drain
   estimates and any issues. It reads the history database only; readings
   come from your scheduled `hmh check` runs.
-- **Clips** shows the two folders, how many clips are on the stick, the most
-  recently collected clips, and the **Import new clips** button.
+- **Clips** shows the stick and repo folders with their clip counts, the
+  **Import new clips** button, and the search.
+
+### Searching the repo
+
+- **Camera:** *All cameras*, or one camera from the list. The list holds
+  every camera that has clips in the repo, by name. Names come from
+  `hmh check` history, so run at least one check first; until then a camera
+  is listed by its ID. Two cameras with the same name get the end of their
+  ID added, e.g. `es2 (D3A59)` and `es2 (D00D9)`, as on the Cameras page.
+- **From / To:** an optional date and time range. Either can be left empty.
+  *To* includes the whole minute, so "To 20:31" finds a clip from 20:31:41.
+
+Results are listed newest first, up to 500 at a time (the total found is
+always shown). The search is part of the page address, so you can bookmark
+one, for example the last week of a single camera.
+
+The recording time comes from the file name, exactly as the hub wrote it.
+A clip whose name doesn't follow the hub's pattern (for example one you
+renamed) is listed as *Unknown camera* with its file's modified time,
+marked with `*`.
+
+The GUI reads the repo folder each time the page loads, so its list always
+matches what is in the folder: there is no separate database to update.
 
 Playing clips in the browser is planned for a later version. For now, open
-the destination folder and play them as usual.
+the repo folder and play them as usual.
 
 ### Changing the address
 

@@ -42,8 +42,8 @@ so it reads status from the same place. Recordings stay on the USB key.
 - **health.py** contains pure rules (input readings, output issues).
 - **history.py** stores readings in SQLite, in UTC.
 - **cli.py** connects the pieces and maps the result to an exit code.
-- **clips.py** copies clips from a folder (the USB stick) into the
-  destination. It has no Arlo code at all.
+- **clips.py** copies clips from a folder (the USB stick) into the flat
+  clip repo, and indexes and searches the repo. It has no Arlo code at all.
 - **web/** is a small Flask app served by Waitress. It reads the history
   database and the clip folders; it never signs in to Arlo.
 
@@ -91,7 +91,7 @@ as healthy.
 | Device status between runs | Not kept by pyaarlo (`save_state=False`), so every run reports fresh values. Only our own history database keeps past readings. |
 | Readings history | `~/.home-media-hub/history.sqlite3` |
 | Config (no secrets) | `~/.home-media-hub/config.toml` |
-| Collected clips | The `[clips] destination` folder you choose. The source is only read. |
+| Collected clips | The `[clips] repo` folder you choose. The stick is only read. |
 
 `hmh dump-status` removes any field whose name suggests a media link or a
 secret (`url`, `image`, `video`, `token`, `auth`, ...) before printing.
@@ -133,23 +133,36 @@ automatically on first open; existing readings are kept.
 ## Clip collection
 
 The importer works on any folder, so it doesn't care whether the stick is in
-the PC or shared by the router. Each clip goes to
-`destination/<camera>/<YYYY-MM-DD>/<file>`:
+the PC or shared by the router. Every clip in the stick's numbered folders
+(`Arlo/000000`, `000001`, ...) is copied, under its original name, into
+one flat folder: the repo.
 
-- The camera is found by looking for a known serial number (from history)
-  in the clip's path. Same-named cameras are kept apart with the end of
-  their serial (`es2 (D3A59)`); `models.distinct_names` is shared with the
-  report and dashboard so the names always match.
-- The day comes from the recording time in the hub's file names
-  (`<camera ID>_<counter>_<YYYYMMDD>_<HHMMSS>.mp4`), then a `YYYYMMDD`
-  folder, then the file's modified time. The name is preferred because it
-  survives copying between file systems that may change file times. The
-  SmartHub's numbered folders (`Arlo/000000`, `000001`, ...) are six digits,
-  so they are never mistaken for dates.
 - Copies are written to `*.partial` and renamed when complete, so a crash
   can't leave a truncated clip that looks finished. Same name and size
-  means "already collected"; a different clip with the same name gets a
+  means "already there"; a different clip with the same name gets a
   numbered name.
+- No sorting into folders is needed, because the hub's file names
+  (`<camera ID>_<counter>_<YYYYMMDD>_<HHMMSS>.mp4`) already hold the camera
+  and the recording time.
+
+## Clip index and search
+
+`clips.index_clips` lists the repo folder (top level only) and reads each
+file name into a camera ID and a recording time. `clips.search_clips`
+filters that list by camera and by a time range (start inclusive, end
+exclusive; the GUI adds a minute to "To" so it includes that whole minute).
+
+- **No database.** The index is rebuilt from the folder on every page
+  load, so it can never disagree with the files. Listing a folder with
+  `os.scandir` is fast enough for tens of thousands of clips; a cached
+  index can be added later if a repo ever grows beyond that.
+- **Camera names** come from history through `models.distinct_names`, the
+  same function the report and dashboard use, so `es2 (D3A59)` means the
+  same camera everywhere. An ID not in history is shown as the ID.
+- **Names that don't match** the hub's pattern are still listed, as
+  "Unknown camera" with the file's modified time.
+- The search form uses GET, so a search is a bookmarkable URL and changes
+  nothing; only the Import button uses POST.
 
 ## Browser GUI
 

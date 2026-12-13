@@ -45,8 +45,10 @@ data_dir = "~/.home-media-hub"
 # Optional: collect recordings from the SmartHub's USB stick.
 # Set both folders, or leave both out. Use SINGLE quotes for Windows paths
 # so the backslashes are kept as they are. See docs/clips-and-gui.md.
-# source = '\\router\usb\Arlo'
-# destination = 'D:\Arlo clips'
+# The stick's Arlo folder (all its numbered folders are read, never changed):
+# stick = '\\router\usb\Arlo'
+# The clip repo: one flat folder that all clips are copied into.
+# repo = 'D:\Arlo clips'
 
 [web]
 # The browser GUI (hmh web). 127.0.0.1 means only this PC can open it.

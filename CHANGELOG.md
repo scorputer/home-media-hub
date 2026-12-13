@@ -7,25 +7,26 @@ uses [Semantic Versioning](https://semver.org/).
 ## [0.3.0] - Unreleased
 
 ### Added
-- `hmh import-clips`: copies MP4 clips from the SmartHub's USB stick (or a
-  network share of it) into a destination folder, sorted by camera and day.
-  The source is only read. Copies go through a `.partial` file, clips
-  already collected are skipped, and failures are listed with exit code 3.
-  Works with the SmartHub's layout (`Arlo/000000/`, `000001/`, ...), taking
-  the camera and recording date from each clip's file name
-  (`<camera ID>_<counter>_<YYYYMMDD>_<HHMMSS>.mp4`).
+- `hmh import-clips`: copies every MP4 clip from the SmartHub's USB stick
+  (`Arlo/000000/`, `000001/`, ..., or a network share of it) into one flat
+  folder, the clip repo, keeping the original names. The stick is only
+  read. Copies go through a `.partial` file, clips already in the repo are
+  skipped, and failures are listed with exit code 3.
 - `hmh web [--open]`: a local browser GUI (Flask + Waitress) with a Cameras
-  page (latest readings, drain, issues) and a Clips page (folders, clip
-  count, recently collected clips, Import button). Local-only by default,
-  refuses cross-site form posts and sets security headers.
-- New optional `[clips]` (source, destination) and `[web]` (host, port)
+  page (latest readings, drain, issues) and a Clips page (stick and repo
+  clip counts, Import button, and a search of the repo by camera, one or
+  all, and a date/time range). Camera and recording time are read from the
+  hub's file names (`<camera ID>_<counter>_<YYYYMMDD>_<HHMMSS>.mp4`).
+  Local-only by default, refuses cross-site form posts and sets security
+  headers.
+- New optional `[clips]` (stick, repo) and `[web]` (host, port)
   config sections, with validation.
 - New guide: docs/clips-and-gui.md.
 
 ### Changed
 - Cameras that share a name are shown with the end of their serial number,
-  e.g. `es2 (D3A59)`, in the `hmh check` report, the GUI and the clip
-  folders. History keeps the real Arlo names.
+  e.g. `es2 (D3A59)`, in the `hmh check` report and the GUI. History keeps
+  the real Arlo names.
 
 ## [0.2.0] - Unreleased
 
